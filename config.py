@@ -8,8 +8,8 @@ class Settings(BaseSettings):
     Lê valores do arquivo .env ou das variáveis de ambiente da nuvem.
     Se não houver valor configurado, utiliza os padrões seguros de desenvolvimento.
     """
-    # PostgreSQL render
-    DATABASE_URL: str = ""
+    # Banco de Dados: SQLite local por padrão, PostgreSQL na nuvem
+    DATABASE_URL: str = "sqlite:///health_hub.db"
 
     # Segurança e Autenticação JWT
     SECRET_KEY: str = "segredo_super_secreto_e_inviolavel_para_o_mvp_health_hub_dev_key"
