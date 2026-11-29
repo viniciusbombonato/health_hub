@@ -43,10 +43,6 @@ from regras_agendamento import (
 from whatsapp_service import processar_lembrete_consulta, processar_notificacao_status
 from scheduler import iniciar_agendador, parar_agendador, verificar_e_enviar_lembretes
 
-# Garante que as tabelas existam no banco ao iniciar a aplicação
-Base.metadata.create_all(bind=engine)
-
-
 def criar_psicologa_inicial():
     """Cria a psicóloga inicial caso não exista nenhuma no banco e as variáveis de ambiente estejam definidas."""
     admin_username = os.getenv("ADMIN_USERNAME")
@@ -83,7 +79,10 @@ def criar_psicologa_inicial():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Inicialização: garante psicóloga inicial (se configurada) e liga o APScheduler
+    # Inicialização: garante tabelas no banco, psicóloga inicial e liga o APScheduler
+    print("📦 [BANCO] Verificando e garantindo tabelas no banco de dados...")
+    Base.metadata.create_all(bind=engine)
+    print("✓ [BANCO] Tabelas prontas.")
     criar_psicologa_inicial()
     iniciar_agendador()
     yield

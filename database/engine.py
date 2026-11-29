@@ -16,6 +16,9 @@ connect_args = {}
 if database_url.startswith("sqlite"):
     # Necessário exclusivamente no SQLite para threads do FastAPI
     connect_args = {"check_same_thread": False}
+else:
+    # Timeout de 10 segundos para conexões PostgreSQL (evita travar deploys indefinidamente caso o host não responda)
+    connect_args = {"connect_timeout": 10}
 
 engine = create_engine(
     database_url,
