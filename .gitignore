@@ -13,3 +13,7 @@ wheels/
 .env
 *.db
 .env.example
+
+
+#files
+config.py
