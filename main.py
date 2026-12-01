@@ -1,5 +1,5 @@
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 import phonenumbers
 from fastapi import FastAPI, HTTPException, Depends, status, Query
@@ -835,6 +835,32 @@ def agendar_consulta_psicologa(
     db.refresh(nova_consulta)
 
     return nova_consulta
+
+
+@app.get(
+    "/consultas/minha-proxima",
+    response_model=Optional[ConsultaResponse],
+    tags=["Consultas"],
+    summary="Retorna a próxima consulta do usuário autenticado"
+)
+def obter_minha_proxima_consulta(
+    usuario_logado: dict = Depends(obter_usuario_logado),
+    db: Session = Depends(get_db)
+):
+    """Retorna a próxima consulta agendada ou pendente do usuário logado."""
+    username = usuario_logado.get("sub")
+    usuario = db.query(User).filter(User.username == username).first()
+    if not usuario:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado.")
+
+    agora_utc = datetime.now(timezone.utc)
+    proxima = db.query(Consultas).filter(
+        Consultas.paciente_id == usuario.id,
+        Consultas.status.in_([Status.CONFIRMADA, Status.PENDENTE_APROVACAO]),
+        Consultas.data_hora_inicio >= agora_utc
+    ).order_by(Consultas.data_hora_inicio.asc()).first()
+
+    return proxima
 
 
 @app.get(
