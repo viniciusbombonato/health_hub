@@ -4,11 +4,13 @@
   "workspaces": {
     "": {
       "name": "health-hub-frontend",
-      "devDependencies": {
+      "dependencies": {
         "@tailwindcss/cli": "^4.0.0",
-        "@types/bun": "^1.4.5",
         "daisyui": "^5.0.0",
         "tailwindcss": "^4.0.0",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
         "typescript": "latest",
       },
     },
