@@ -4,7 +4,7 @@ from app.core.config import settings
 
 
 class NoCodeBackendRepository:
-    """Adapter HTTP REST para deploy usando NoCodeBackend em homologação/produção."""
+    """Adapter HTTP REST para deploy usando NoCodeBackend (instância 778170_health_hub)."""
 
     def __init__(
         self,
@@ -15,14 +15,14 @@ class NoCodeBackendRepository:
     ):
         self.base_url = (base_url or settings.NOCODEBACKEND_BASE_URL).rstrip("/")
         self.instance = instance or settings.NOCODEBACKEND_INSTANCE
-        self.api_key = api_key or settings.NOCODEBACKEND_API_KEY
+        self.api_key = api_key if api_key is not None else settings.NOCODEBACKEND_API_KEY
         self._client = httpx.Client(timeout=10.0, transport=transport)
 
     def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     def health_check(self) -> bool:
         if not self.base_url or not self.instance:
@@ -44,6 +44,16 @@ class NoCodeBackendRepository:
         resp.raise_for_status()
         payload = resp.json()
         return payload.get("data", payload if isinstance(payload, list) else [])
+
+    def get_record(self, table: str, record_id: int) -> dict:
+        resp = self._client.get(
+            f"{self.base_url}/read/{table}/{record_id}",
+            params={"Instance": self.instance},
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        return payload.get("data", payload)
 
     def create_record(self, table: str, data: dict) -> dict:
         resp = self._client.post(

@@ -8,8 +8,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///health_hub.db"
 
     # NoCodeBackend (homologação / produção alternativa)
-    NOCODEBACKEND_BASE_URL: str = ""
-    NOCODEBACKEND_INSTANCE: str = ""
+    NOCODEBACKEND_BASE_URL: str = "https://api.nocodebackend.com"
+    NOCODEBACKEND_INSTANCE: str = "778170_health_hub"
     NOCODEBACKEND_API_KEY: str = ""
 
     # Segurança e Autenticação JWT
