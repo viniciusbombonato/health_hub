@@ -38,7 +38,10 @@ def gerar_hash_senha(senha: str) -> str:
 
 def verificar_senha(senha_pura: str, senha_hash: str) -> bool:
     """Verifica senha em texto puro contra hash bcrypt."""
-    return bcrypt.checkpw(senha_pura.encode("utf-8"), senha_hash.encode("utf-8"))
+    try:
+        return bcrypt.checkpw(senha_pura.encode("utf-8"), senha_hash.encode("utf-8"))
+    except ValueError:
+        return False
 
 
 def criar_token_jwt(dados: dict, expires_delta: Optional[timedelta] = None) -> str:

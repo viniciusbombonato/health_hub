@@ -52,4 +52,12 @@ app.include_router(api_router)
 
 @app.get("/health", tags=["Health"])
 def health_check():
-    return {"status": "ok", "persistence": settings.PERSISTENCE_BACKEND}
+    store, db = create_store()
+    try:
+        admin_ok = store.get_user_by_username("admin") is not None
+        return {"status": "ok", "persistence": settings.PERSISTENCE_BACKEND, "db_connected": True, "seeded": admin_ok}
+    except Exception as exc:
+        return {"status": "degraded", "persistence": settings.PERSISTENCE_BACKEND, "db_connected": False, "error": type(exc).__name__}
+    finally:
+        if db is not None:
+            db.close()

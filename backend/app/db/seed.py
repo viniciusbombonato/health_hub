@@ -24,22 +24,31 @@ _PACIENTES_SEED = [
 
 def seed_initial_data(store: DataStore) -> None:
     """Cria psicólogo admin e 10 pacientes com histórico, agenda semanal e relatórios LGPD."""
-    if store.get_user_by_username("admin"):
-        return
-
-    admin = store.create_user(
-        {
-            "tipo": UserType.Psicologo,
-            "full_name": "Dr(a). Admin Health Hub",
-            "username": "admin",
-            "password_hash": gerar_hash_senha("senhasecreta123"),
-            "age": 35,
-            "country": "BR",
-            "time_zone": "America/Sao_Paulo",
-            "phone": "+5511999990000",
-            "ativo": True,
-        }
-    )
+    existing_admin = store.get_user_by_username("admin")
+    if existing_admin:
+        # Garante hash bcrypt válido caso exista registro legado
+        if not existing_admin.password_hash.startswith("$2"):
+            existing_admin = store.update_user(
+                existing_admin.id,
+                {"password_hash": gerar_hash_senha("senhasecreta123")},
+            ) or existing_admin
+        if store.list_pacientes_by_psicologo(existing_admin.id):
+            return
+        admin = existing_admin
+    else:
+        admin = store.create_user(
+            {
+                "tipo": UserType.Psicologo,
+                "full_name": "Dr(a). Admin Health Hub",
+                "username": "admin",
+                "password_hash": gerar_hash_senha("senhasecreta123"),
+                "age": 35,
+                "country": "BR",
+                "time_zone": "America/Sao_Paulo",
+                "phone": "+5511999990000",
+                "ativo": True,
+            }
+        )
 
     fuso_psi = ZoneInfo(admin.time_zone)
     hoje_local = datetime.now(fuso_psi).date()
