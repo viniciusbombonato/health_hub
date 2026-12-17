@@ -1,9 +1,14 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 import httpx
+from fastapi.testclient import TestClient
 
 from app.db.repositories.nocode_repo import NoCodeBackendRepository
+from app.db.seed import seed_initial_data
+from app.db.store import NoCodeBackendStore, get_store
+from app.main import app
 from tests.conftest import auth_headers
 
 
@@ -60,3 +65,57 @@ def test_stress_concorrencia_anti_choque(client):
 
     assert codigos.count(200) == 1
     assert codigos.count(409) == 11
+
+
+def test_nocodebackend_store_e2e_seed_e_rotas():
+    tables: dict[str, list[dict]] = {
+        "users": [],
+        "consultas": [],
+        "solicitacoes_horario_fixo": [],
+        "relatorios_paciente": [],
+    }
+    counters = {t: 0 for t in tables}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        parts = request.url.path.strip("/").split("/")
+        action = parts[0]
+        table = parts[1]
+        if action == "read":
+            return httpx.Response(200, json={"data": list(tables[table])})
+        if action == "create":
+            counters[table] += 1
+            row = json.loads(request.content.decode("utf-8"))
+            row["id"] = counters[table]
+            tables[table].append(row)
+            return httpx.Response(201, json={"id": row["id"], "status": "created"})
+        if action == "update":
+            rid = int(parts[2])
+            patch = json.loads(request.content.decode("utf-8"))
+            for item in tables[table]:
+                if item["id"] == rid:
+                    item.update(patch)
+            return httpx.Response(200, json={"id": rid, "status": "updated"})
+        return httpx.Response(404)
+
+    repo = NoCodeBackendRepository(
+        base_url="https://api.nocodebackend.test",
+        instance="778170_health_hub",
+        api_key="key-test",
+        transport=httpx.MockTransport(handler),
+    )
+    ncb_store = NoCodeBackendStore(repo=repo)
+    seed_initial_data(ncb_store)
+
+    app.dependency_overrides[get_store] = lambda: ncb_store
+    try:
+        with TestClient(app) as c:
+            psi_headers = auth_headers(c, "admin", "senhasecreta123")
+            ins = c.get("/api/v1/psicologo/insights", headers=psi_headers)
+            assert ins.status_code == 200
+            assert ins.json()["pacientes_ativos"] == 10
+
+            home = c.get("/api/v1/psicologo/home", headers=psi_headers)
+            assert home.status_code == 200
+            assert home.json()["proxima_consulta"] is not None
+    finally:
+        app.dependency_overrides.clear()

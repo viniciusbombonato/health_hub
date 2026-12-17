@@ -4,7 +4,6 @@ from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import phonenumbers
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
 
 from app.core.crypto import cifrar_texto_lgpd, decifrar_texto_lgpd
 from app.core.security import (
@@ -12,11 +11,10 @@ from app.core.security import (
     gerar_senha_aleatoria_12,
     require_psicologo,
 )
-from app.db.engine import get_db
-from app.models.consulta import Consultas, Status
-from app.models.relatorio import RelatorioPaciente
-from app.models.solicitacao_horario import SolicitacaoHorarioFixo, StatusSolicitacao
-from app.models.user import User, UserType
+from app.db.store import ConsultaDTO, DataStore, UserDTO, get_store
+from app.models.consulta import Status
+from app.models.solicitacao_horario import StatusSolicitacao
+from app.models.user import UserType
 from app.schemas.domain import (
     ConsultaOut,
     ConsultaReagendarRequest,
@@ -30,7 +28,6 @@ from app.schemas.domain import (
 )
 from app.services.agendamento import (
     regenerar_consultas_recorrentes,
-    resolver_link_meet,
     validar_regras_agendamento,
 )
 from app.services.insights import calcular_insights_psicologo
@@ -62,11 +59,11 @@ def _validar_fuso(tz: str) -> str:
         )
 
 
-def _gerar_username_unico(db: Session, full_name: str) -> str:
+def _gerar_username_unico(store: DataStore, full_name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", ".", full_name.lower()).strip(".")[:22] or "paciente"
     candidato = base
     sufixo = 1
-    while db.query(User).filter(User.username == candidato).first():
+    while store.get_user_by_username(candidato):
         candidato = f"{base[:20]}.{sufixo}"
         sufixo += 1
     return candidato
@@ -75,8 +72,8 @@ def _gerar_username_unico(db: Session, full_name: str) -> str:
 @router.get("/home")
 def psicologo_home(
     week_start: Optional[date] = Query(default=None),
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
     fuso = ZoneInfo(current_user.time_zone)
     agora_utc = datetime.now(timezone.utc)
@@ -90,40 +87,32 @@ def psicologo_home(
     inicio_semana_utc = datetime.combine(inicio_semana_date, time(0, 0), tzinfo=fuso).astimezone(timezone.utc)
     fim_semana_utc = inicio_semana_utc + timedelta(days=7)
 
-    proxima = (
-        db.query(Consultas)
-        .filter(
-            Consultas.psicologa_id == current_user.id,
-            Consultas.status == Status.CONFIRMADA,
-            Consultas.data_hora_inicio >= agora_utc,
-        )
-        .order_by(Consultas.data_hora_inicio.asc())
-        .first()
+    todas_consultas = store.list_consultas(psicologa_id=current_user.id)
+    pacientes_map = {p.id: p for p in store.list_pacientes_by_psicologo(current_user.id)}
+
+    proxima = next(
+        (
+            c
+            for c in todas_consultas
+            if c.status == Status.CONFIRMADA and c.data_hora_inicio >= agora_utc
+        ),
+        None,
     )
 
-    agenda = (
-        db.query(Consultas)
-        .filter(
-            Consultas.psicologa_id == current_user.id,
-            Consultas.data_hora_inicio >= inicio_semana_utc,
-            Consultas.data_hora_inicio < fim_semana_utc,
-        )
-        .order_by(Consultas.data_hora_inicio.asc())
-        .all()
+    agenda = [
+        c
+        for c in todas_consultas
+        if inicio_semana_utc <= c.data_hora_inicio < fim_semana_utc
+    ]
+
+    solicitacoes_horario = store.list_solicitacoes(
+        psicologa_id=current_user.id, status=StatusSolicitacao.PENDENTE
     )
 
-    solicitacoes_horario = (
-        db.query(SolicitacaoHorarioFixo)
-        .filter(
-            SolicitacaoHorarioFixo.psicologa_id == current_user.id,
-            SolicitacaoHorarioFixo.status == StatusSolicitacao.PENDENTE,
-        )
-        .all()
-    )
-
-    def _serialize_consulta(c: Consultas) -> dict:
+    def _serialize_consulta(c: ConsultaDTO) -> dict:
         d = ConsultaOut.model_validate(c).model_dump()
-        d["paciente_nome"] = c.paciente.full_name if c.paciente else None
+        pac = pacientes_map.get(c.paciente_id)
+        d["paciente_nome"] = pac.full_name if pac else None
         return d
 
     return {
@@ -135,7 +124,11 @@ def psicologo_home(
             {
                 "id": s.id,
                 "paciente_id": s.paciente_id,
-                "paciente_nome": s.paciente.full_name if s.paciente else None,
+                "paciente_nome": (
+                    pacientes_map[s.paciente_id].full_name
+                    if s.paciente_id in pacientes_map
+                    else None
+                ),
                 "novo_tipo_recorrencia": s.novo_tipo_recorrencia.value,
                 "novo_dia_semana": s.novo_dia_semana,
                 "novo_horario": s.novo_horario,
@@ -149,19 +142,16 @@ def psicologo_home(
 @router.get("/consultas/{consulta_id}")
 def detalhe_consulta(
     consulta_id: int,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    c = (
-        db.query(Consultas)
-        .filter(Consultas.id == consulta_id, Consultas.psicologa_id == current_user.id)
-        .first()
-    )
-    if not c:
+    c = store.get_consulta_by_id(consulta_id)
+    if not c or c.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
+    pac = store.get_user_by_id(c.paciente_id)
     return {
         "consulta": ConsultaOut.model_validate(c).model_dump(),
-        "paciente": UserOut.model_validate(c.paciente).model_dump(),
+        "paciente": UserOut.model_validate(pac).model_dump() if pac else None,
     }
 
 
@@ -169,139 +159,109 @@ def detalhe_consulta(
 def reagendar_consulta_psicologo(
     consulta_id: int,
     payload: ConsultaReagendarRequest,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    c = (
-        db.query(Consultas)
-        .filter(Consultas.id == consulta_id, Consultas.psicologa_id == current_user.id)
-        .first()
-    )
-    if not c:
+    c = store.get_consulta_by_id(consulta_id)
+    if not c or c.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
 
     fim_utc = validar_regras_agendamento(
-        db=db,
+        store=store,
         psicologa=current_user,
         data_hora_inicio_solicitada=payload.data_hora_inicio,
         consulta_id_ignorar=c.id,
         exigir_antecedencia=False,
     )
-    c.data_hora_inicio = payload.data_hora_inicio.astimezone(timezone.utc)
-    c.data_hora_fim = fim_utc
-    c.status = Status.CONFIRMADA
-    db.commit()
-    db.refresh(c)
-    return ConsultaOut.model_validate(c)
+    atualizada = store.update_consulta(
+        c.id,
+        {
+            "data_hora_inicio": payload.data_hora_inicio.astimezone(timezone.utc),
+            "data_hora_fim": fim_utc,
+            "status": Status.CONFIRMADA,
+        },
+    )
+    return ConsultaOut.model_validate(atualizada)
 
 
 @router.post("/consultas/{consulta_id}/cancelar", response_model=ConsultaOut)
 def cancelar_consulta_psicologo(
     consulta_id: int,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    c = (
-        db.query(Consultas)
-        .filter(Consultas.id == consulta_id, Consultas.psicologa_id == current_user.id)
-        .first()
-    )
-    if not c:
+    c = store.get_consulta_by_id(consulta_id)
+    if not c or c.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
-    c.status = Status.CANCELADA
-    db.commit()
-    db.refresh(c)
-    return ConsultaOut.model_validate(c)
+    atualizada = store.update_consulta(c.id, {"status": Status.CANCELADA})
+    return ConsultaOut.model_validate(atualizada)
 
 
 @router.post("/consultas/{consulta_id}/aprovar", response_model=ConsultaOut)
 def aprovar_consulta(
     consulta_id: int,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    c = (
-        db.query(Consultas)
-        .filter(Consultas.id == consulta_id, Consultas.psicologa_id == current_user.id)
-        .first()
-    )
-    if not c:
+    c = store.get_consulta_by_id(consulta_id)
+    if not c or c.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
-    c.status = Status.CONFIRMADA
+    atualizada = store.update_consulta(c.id, {"status": Status.CONFIRMADA})
     if c.reagendamento_de_id:
-        original = db.query(Consultas).filter(Consultas.id == c.reagendamento_de_id).first()
+        original = store.get_consulta_by_id(c.reagendamento_de_id)
         if original:
-            original.status = Status.CANCELADA
-    db.commit()
-    db.refresh(c)
-    return ConsultaOut.model_validate(c)
+            store.update_consulta(original.id, {"status": Status.CANCELADA})
+    return ConsultaOut.model_validate(atualizada)
 
 
 @router.post("/consultas/{consulta_id}/recusar", response_model=ConsultaOut)
 def recusar_consulta(
     consulta_id: int,
     payload: RecusarRequest,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    c = (
-        db.query(Consultas)
-        .filter(Consultas.id == consulta_id, Consultas.psicologa_id == current_user.id)
-        .first()
-    )
-    if not c:
+    c = store.get_consulta_by_id(consulta_id)
+    if not c or c.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
-    c.status = Status.RECUSADA
-    c.justificativa_recusa = payload.justificativa
-    db.commit()
-    db.refresh(c)
-    return ConsultaOut.model_validate(c)
+    atualizada = store.update_consulta(
+        c.id, {"status": Status.RECUSADA, "justificativa_recusa": payload.justificativa}
+    )
+    return ConsultaOut.model_validate(atualizada)
 
 
 @router.get("/insights")
 def obter_insights(
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    return calcular_insights_psicologo(db, current_user)
+    return calcular_insights_psicologo(store, current_user)
 
 
 @router.get("/pacientes")
 def listar_pacientes(
     q: Optional[str] = Query(default=None),
     ativo: Optional[bool] = Query(default=None),
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    query = db.query(User).filter(
-        User.tipo == UserType.Paciente,
-        User.psicologo_responsavel_id == current_user.id,
-    )
-    if q:
-        termo = f"%{q.strip().lower()}%"
-        query = query.filter(User.full_name.ilike(termo) | User.username.ilike(termo))
-    if ativo is not None:
-        query = query.filter(User.ativo == ativo)
-
-    pacientes = query.order_by(User.full_name.asc()).all()
+    pacientes = store.list_pacientes_by_psicologo(current_user.id, q=q, ativo=ativo)
+    todas_consultas = store.list_consultas(psicologa_id=current_user.id)
     agora_utc = datetime.now(timezone.utc)
+
     resultado = []
     for p in pacientes:
-        proxima = (
-            db.query(Consultas)
-            .filter(
-                Consultas.paciente_id == p.id,
-                Consultas.status == Status.CONFIRMADA,
-                Consultas.data_hora_inicio >= agora_utc,
-            )
-            .order_by(Consultas.data_hora_inicio.asc())
-            .first()
+        proxima = next(
+            (
+                c
+                for c in todas_consultas
+                if c.paciente_id == p.id
+                and c.status == Status.CONFIRMADA
+                and c.data_hora_inicio >= agora_utc
+            ),
+            None,
         )
-        rel_count = (
-            db.query(RelatorioPaciente)
-            .filter(RelatorioPaciente.paciente_id == p.id)
-            .count()
-        )
+        rel_count = len(store.list_relatorios(p.id, psicologa_id=current_user.id))
         item = UserOut.model_validate(p).model_dump()
         item["proxima_consulta"] = ConsultaOut.model_validate(proxima).model_dump() if proxima else None
         item["total_relatorios"] = rel_count
@@ -312,44 +272,41 @@ def listar_pacientes(
 @router.post("/pacientes", response_model=PacienteCreatedResponse, status_code=status.HTTP_201_CREATED)
 def cadastrar_paciente(
     payload: PacienteCreateByPsicologo,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
     phone_e164 = _validar_telefone_e164(payload.phone)
     fuso = _validar_fuso(payload.time_zone)
 
-    if db.query(User).filter(User.phone == phone_e164).first():
+    if store.get_user_by_phone(phone_e164):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Telefone já cadastrado.")
 
-    username = payload.username or _gerar_username_unico(db, payload.full_name)
-    if db.query(User).filter(User.username == username).first():
+    username = payload.username or _gerar_username_unico(store, payload.full_name)
+    if store.get_user_by_username(username):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username já cadastrado.")
 
     senha_gerada = gerar_senha_aleatoria_12()
-    paciente = User(
-        tipo=UserType.Paciente,
-        full_name=payload.full_name.strip(),
-        username=username,
-        password_hash=gerar_hash_senha(senha_gerada),
-        age=payload.age,
-        country=payload.country.upper(),
-        time_zone=fuso,
-        phone=phone_e164,
-        ativo=True,
-        tipo_recorrencia=payload.tipo_recorrencia,
-        dia_semana_fixo=payload.dia_semana_fixo,
-        horario_fixo=payload.horario_fixo,
-        link_meet_padrao=payload.link_meet_padrao,
-        psicologo_responsavel_id=current_user.id,
+    paciente = store.create_user(
+        {
+            "tipo": UserType.Paciente,
+            "full_name": payload.full_name.strip(),
+            "username": username,
+            "password_hash": gerar_hash_senha(senha_gerada),
+            "age": payload.age,
+            "country": payload.country.upper(),
+            "time_zone": fuso,
+            "phone": phone_e164,
+            "ativo": True,
+            "tipo_recorrencia": payload.tipo_recorrencia,
+            "dia_semana_fixo": payload.dia_semana_fixo,
+            "horario_fixo": payload.horario_fixo,
+            "link_meet_padrao": payload.link_meet_padrao,
+            "psicologo_responsavel_id": current_user.id,
+        }
     )
-    db.add(paciente)
-    db.flush()
 
     if paciente.dia_semana_fixo is not None and paciente.horario_fixo:
-        regenerar_consultas_recorrentes(db, paciente, current_user, semanas_horizonte=4)
-
-    db.commit()
-    db.refresh(paciente)
+        regenerar_consultas_recorrentes(store, paciente, current_user, semanas_horizonte=4)
 
     mensagem = (
         f"Olá, {paciente.full_name}! Seu acesso ao Health Hub foi criado.\n"
@@ -369,19 +326,15 @@ def cadastrar_paciente(
 def editar_paciente(
     paciente_id: int,
     payload: PacienteUpdateByPsicologo,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    paciente = (
-        db.query(User)
-        .filter(
-            User.id == paciente_id,
-            User.tipo == UserType.Paciente,
-            User.psicologo_responsavel_id == current_user.id,
-        )
-        .first()
-    )
-    if not paciente:
+    paciente = store.get_user_by_id(paciente_id)
+    if (
+        not paciente
+        or paciente.tipo != UserType.Paciente
+        or paciente.psicologo_responsavel_id != current_user.id
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
 
     data = payload.model_dump(exclude_unset=True)
@@ -392,43 +345,38 @@ def editar_paciente(
     if "country" in data and data["country"]:
         data["country"] = data["country"].upper()
 
-    for campo, valor in data.items():
-        setattr(paciente, campo, valor)
-
-    db.commit()
-    db.refresh(paciente)
-    return UserOut.model_validate(paciente)
+    atualizado = store.update_user(paciente.id, data)
+    return UserOut.model_validate(atualizado)
 
 
 @router.post("/horario-fixo/{solicitacao_id}/aprovar")
 def aprovar_horario_fixo(
     solicitacao_id: int,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    sol = (
-        db.query(SolicitacaoHorarioFixo)
-        .filter(
-            SolicitacaoHorarioFixo.id == solicitacao_id,
-            SolicitacaoHorarioFixo.psicologa_id == current_user.id,
-        )
-        .first()
-    )
-    if not sol:
+    sol = store.get_solicitacao_by_id(solicitacao_id)
+    if not sol or sol.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Solicitação não encontrada.")
 
-    paciente = db.query(User).filter(User.id == sol.paciente_id).first()
+    paciente = store.get_user_by_id(sol.paciente_id)
     if not paciente:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
 
-    paciente.tipo_recorrencia = sol.novo_tipo_recorrencia
-    paciente.dia_semana_fixo = sol.novo_dia_semana
-    paciente.horario_fixo = sol.novo_horario
-    sol.status = StatusSolicitacao.APROVADA
-    sol.decidido_em = datetime.now(timezone.utc)
+    paciente = store.update_user(
+        paciente.id,
+        {
+            "tipo_recorrencia": sol.novo_tipo_recorrencia,
+            "dia_semana_fixo": sol.novo_dia_semana,
+            "horario_fixo": sol.novo_horario,
+        },
+    )
+    store.update_solicitacao(
+        sol.id,
+        {"status": StatusSolicitacao.APROVADA, "decidido_em": datetime.now(timezone.utc)},
+    )
 
-    criadas = regenerar_consultas_recorrentes(db, paciente, current_user, semanas_horizonte=4)
-    db.commit()
+    criadas = regenerar_consultas_recorrentes(store, paciente, current_user, semanas_horizonte=4)  # type: ignore
     return {"status": "aprovada", "consultas_geradas": len(criadas)}
 
 
@@ -436,59 +384,39 @@ def aprovar_horario_fixo(
 def recusar_horario_fixo(
     solicitacao_id: int,
     payload: RecusarRequest,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    sol = (
-        db.query(SolicitacaoHorarioFixo)
-        .filter(
-            SolicitacaoHorarioFixo.id == solicitacao_id,
-            SolicitacaoHorarioFixo.psicologa_id == current_user.id,
-        )
-        .first()
-    )
-    if not sol:
+    sol = store.get_solicitacao_by_id(solicitacao_id)
+    if not sol or sol.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Solicitação não encontrada.")
-    sol.status = StatusSolicitacao.RECUSADA
-    sol.justificativa = payload.justificativa
-    sol.decidido_em = datetime.now(timezone.utc)
-    db.commit()
+    store.update_solicitacao(
+        sol.id,
+        {
+            "status": StatusSolicitacao.RECUSADA,
+            "justificativa": payload.justificativa,
+            "decidido_em": datetime.now(timezone.utc),
+        },
+    )
     return {"status": "recusada"}
 
 
 @router.get("/pacientes/{paciente_id}/relatorios")
 def listar_relatorios_paciente(
     paciente_id: int,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    paciente = (
-        db.query(User)
-        .filter(
-            User.id == paciente_id,
-            User.tipo == UserType.Paciente,
-            User.psicologo_responsavel_id == current_user.id,
-        )
-        .first()
-    )
-    if not paciente:
+    paciente = store.get_user_by_id(paciente_id)
+    if (
+        not paciente
+        or paciente.tipo != UserType.Paciente
+        or paciente.psicologo_responsavel_id != current_user.id
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
 
-    consultas = (
-        db.query(Consultas)
-        .filter(Consultas.paciente_id == paciente.id)
-        .order_by(Consultas.data_hora_inicio.desc())
-        .all()
-    )
-    relatorios = (
-        db.query(RelatorioPaciente)
-        .filter(
-            RelatorioPaciente.paciente_id == paciente.id,
-            RelatorioPaciente.psicologa_id == current_user.id,
-        )
-        .order_by(RelatorioPaciente.criado_em.desc())
-        .all()
-    )
+    consultas = store.list_consultas(paciente_id=paciente.id)
+    relatorios = store.list_relatorios(paciente.id, psicologa_id=current_user.id)
 
     return {
         "paciente": UserOut.model_validate(paciente).model_dump(),
@@ -518,31 +446,26 @@ def listar_relatorios_paciente(
 def criar_relatorio_paciente(
     paciente_id: int,
     payload: RelatorioCreate,
-    current_user: User = Depends(require_psicologo),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
 ):
-    paciente = (
-        db.query(User)
-        .filter(
-            User.id == paciente_id,
-            User.tipo == UserType.Paciente,
-            User.psicologo_responsavel_id == current_user.id,
-        )
-        .first()
-    )
-    if not paciente:
+    paciente = store.get_user_by_id(paciente_id)
+    if (
+        not paciente
+        or paciente.tipo != UserType.Paciente
+        or paciente.psicologo_responsavel_id != current_user.id
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
 
-    relatorio = RelatorioPaciente(
-        paciente_id=paciente.id,
-        psicologa_id=current_user.id,
-        consulta_id=payload.consulta_id,
-        titulo=payload.titulo.strip(),
-        conteudo_criptografado=cifrar_texto_lgpd(payload.conteudo),
+    relatorio = store.create_relatorio(
+        {
+            "paciente_id": paciente.id,
+            "psicologa_id": current_user.id,
+            "consulta_id": payload.consulta_id,
+            "titulo": payload.titulo.strip(),
+            "conteudo_criptografado": cifrar_texto_lgpd(payload.conteudo),
+        }
     )
-    db.add(relatorio)
-    db.commit()
-    db.refresh(relatorio)
 
     return RelatorioOut(
         id=relatorio.id,

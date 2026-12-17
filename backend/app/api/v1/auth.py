@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
 
 from app.core.security import (
     criar_token_jwt,
@@ -7,16 +6,15 @@ from app.core.security import (
     get_current_user,
     verificar_senha,
 )
-from app.db.engine import get_db
-from app.models.user import User
+from app.db.store import DataStore, UserDTO, get_store
 from app.schemas.domain import ChangePasswordRequest, LoginRequest, TokenResponse, UserOut
 
 router = APIRouter(prefix="/auth", tags=["Autenticação"])
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.username == payload.username).first()
+def login(payload: LoginRequest, store: DataStore = Depends(get_store)):
+    user = store.get_user_by_username(payload.username)
     if not user or not verificar_senha(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -27,21 +25,20 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/me", response_model=UserOut)
-def me(current_user: User = Depends(get_current_user)):
+def me(current_user: UserDTO = Depends(get_current_user)):
     return UserOut.model_validate(current_user)
 
 
 @router.post("/change-password")
 def change_password(
     payload: ChangePasswordRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(get_current_user),
+    store: DataStore = Depends(get_store),
 ):
     if not verificar_senha(payload.current_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Senha atual incorreta.",
         )
-    current_user.password_hash = gerar_hash_senha(payload.new_password)
-    db.commit()
+    store.update_user(current_user.id, {"password_hash": gerar_hash_senha(payload.new_password)})
     return {"message": "Senha alterada com sucesso."}

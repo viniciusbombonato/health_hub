@@ -6,11 +6,10 @@ import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.engine import get_db
-from app.models.user import User, UserType
+from app.db.store import DataStore, UserDTO, get_store
+from app.models.user import UserType
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -72,9 +71,9 @@ def decodificar_token_jwt(token: str) -> dict:
 
 def get_current_user(
     token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db),
-) -> User:
-    """Dependência FastAPI que retorna a entidade User autenticada."""
+    store: DataStore = Depends(get_store),
+) -> UserDTO:
+    """Dependência FastAPI que retorna o usuário autenticado via DataStore."""
     payload = decodificar_token_jwt(token)
     username = payload.get("sub")
     if not username:
@@ -82,7 +81,7 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token inválido: usuário ausente.",
         )
-    user = db.query(User).filter(User.username == username).first()
+    user = store.get_user_by_username(username)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -91,7 +90,7 @@ def get_current_user(
     return user
 
 
-def require_psicologo(current_user: User = Depends(get_current_user)) -> User:
+def require_psicologo(current_user: UserDTO = Depends(get_current_user)) -> UserDTO:
     """Garante acesso exclusivo a usuários com papel psicólogo."""
     if current_user.tipo != UserType.Psicologo:
         raise HTTPException(
@@ -101,7 +100,7 @@ def require_psicologo(current_user: User = Depends(get_current_user)) -> User:
     return current_user
 
 
-def require_paciente(current_user: User = Depends(get_current_user)) -> User:
+def require_paciente(current_user: UserDTO = Depends(get_current_user)) -> UserDTO:
     """Garante acesso exclusivo a usuários com papel paciente."""
     if current_user.tipo != UserType.Paciente:
         raise HTTPException(

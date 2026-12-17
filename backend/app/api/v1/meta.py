@@ -2,11 +2,10 @@ from datetime import date
 from zoneinfo import available_timezones
 import pycountry
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.db.engine import get_db
-from app.models.user import User, UserType
+from app.db.store import DataStore, UserDTO, get_store
+from app.models.user import UserType
 from app.services.agendamento import obter_horarios_disponiveis
 
 router = APIRouter(prefix="/meta", tags=["Metadados"])
@@ -32,11 +31,11 @@ def listar_fusos():
 def horarios_disponiveis(
     data: date = Query(...),
     psicologa_id: int | None = Query(default=None),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(get_current_user),
+    store: DataStore = Depends(get_store),
 ):
     pid = psicologa_id or current_user.psicologo_responsavel_id or current_user.id
-    psicologa = db.query(User).filter(User.id == pid, User.tipo == UserType.Psicologo).first()
-    if not psicologa:
+    psicologa = store.get_user_by_id(pid)
+    if not psicologa or psicologa.tipo != UserType.Psicologo:
         return {"data": data.isoformat(), "horarios": []}
-    return {"data": data.isoformat(), "horarios": obter_horarios_disponiveis(db, psicologa, data)}
+    return {"data": data.isoformat(), "horarios": obter_horarios_disponiveis(store, psicologa, data)}

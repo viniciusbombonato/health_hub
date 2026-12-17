@@ -1,19 +1,31 @@
 from contextlib import asynccontextmanager
+import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import settings
-from app.db.engine import Base, SessionLocal, engine
+from app.db.engine import Base, engine
 from app.db.seed import seed_initial_data
+from app.db.store import create_store
 from app.services.scheduler import iniciar_agendador, parar_agendador
+
+logger = logging.getLogger("health_hub.main")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    with SessionLocal() as db:
-        seed_initial_data(db)
+    if settings.PERSISTENCE_BACKEND.lower() != "nocodebackend":
+        Base.metadata.create_all(bind=engine)
+    store, db = create_store()
+    try:
+        seed_initial_data(store)
+    except Exception as exc:
+        logger.warning("Seed inicial ignorado/adiado no startup: %s", type(exc).__name__)
+    finally:
+        if db is not None:
+            db.close()
+
     iniciar_agendador()
     yield
     parar_agendador()

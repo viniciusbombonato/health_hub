@@ -1,14 +1,13 @@
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-from sqlalchemy.orm import Session
 
-from app.models.consulta import Consultas, Status
-from app.models.solicitacao_horario import SolicitacaoHorarioFixo, StatusSolicitacao
-from app.models.user import User, UserType
+from app.db.store import DataStore, UserDTO
+from app.models.consulta import Status
+from app.models.solicitacao_horario import StatusSolicitacao
 
 
-def calcular_insights_psicologo(db: Session, psicologa: User) -> dict:
+def calcular_insights_psicologo(store: DataStore, psicologa: UserDTO) -> dict:
     """Calcula métricas agregadas (LGPD-safe) para a aba de Insights."""
     fuso = ZoneInfo(psicologa.time_zone)
     agora_local = datetime.now(fuso)
@@ -17,22 +16,11 @@ def calcular_insights_psicologo(db: Session, psicologa: User) -> dict:
     )
     fim_semana = inicio_semana + timedelta(days=7)
 
-    pacientes = (
-        db.query(User)
-        .filter(
-            User.tipo == UserType.Paciente,
-            User.psicologo_responsavel_id == psicologa.id,
-        )
-        .all()
-    )
+    pacientes = store.list_pacientes_by_psicologo(psicologa.id)
     ativos = [p for p in pacientes if p.ativo]
     paises_counter = Counter(p.country for p in ativos if p.country)
 
-    consultas = (
-        db.query(Consultas)
-        .filter(Consultas.psicologa_id == psicologa.id)
-        .all()
-    )
+    consultas = store.list_consultas(psicologa_id=psicologa.id)
 
     atendimentos_semana = sum(
         1
@@ -51,13 +39,11 @@ def calcular_insights_psicologo(db: Session, psicologa: User) -> dict:
         if c.status == Status.CONFIRMADA and c.data_hora_inicio >= datetime.now(timezone.utc)
     )
     pendentes_sessao = sum(1 for c in consultas if c.status == Status.PENDENTE_APROVACAO)
-    pendentes_horario = (
-        db.query(SolicitacaoHorarioFixo)
-        .filter(
-            SolicitacaoHorarioFixo.psicologa_id == psicologa.id,
-            SolicitacaoHorarioFixo.status == StatusSolicitacao.PENDENTE,
+    pendentes_horario = len(
+        store.list_solicitacoes(
+            psicologa_id=psicologa.id,
+            status=StatusSolicitacao.PENDENTE,
         )
-        .count()
     )
 
     total_concluidas_ou_canceladas = realizadas + canceladas

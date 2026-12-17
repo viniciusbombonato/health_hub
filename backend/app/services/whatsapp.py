@@ -4,15 +4,15 @@ import httpx
 
 from app.core.config import settings
 from app.core.crypto import mascarar_telefone
-from app.models.consulta import Consultas
+from app.db.store import ConsultaDTO, UserDTO
 
 logger = logging.getLogger("health_hub.whatsapp")
 
 
-def formatar_mensagem_lembrete(consulta: Consultas) -> str:
+def formatar_mensagem_lembrete(
+    consulta: ConsultaDTO, paciente: UserDTO, psicologa: UserDTO
+) -> str:
     """Monta mensagem de lembrete no fuso horário local do paciente."""
-    paciente = consulta.paciente
-    psicologa = consulta.psicologa
     fuso_paciente = ZoneInfo(paciente.time_zone)
     inicio_local = consulta.data_hora_inicio.astimezone(fuso_paciente)
 
@@ -57,6 +57,8 @@ def enviar_mensagem_whatsapp(telefone: str, mensagem: str) -> bool:
     return True
 
 
-def processar_lembrete_consulta(consulta: Consultas) -> bool:
-    msg = formatar_mensagem_lembrete(consulta)
-    return enviar_mensagem_whatsapp(consulta.paciente.phone, msg)
+def processar_lembrete_consulta(
+    consulta: ConsultaDTO, paciente: UserDTO, psicologa: UserDTO
+) -> bool:
+    msg = formatar_mensagem_lembrete(consulta, paciente, psicologa)
+    return enviar_mensagem_whatsapp(paciente.phone, msg)

@@ -3,11 +3,11 @@ import threading
 from typing import Optional
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException, status
-from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.consulta import Consultas, Status
-from app.models.user import User, RecorrenciaTipo
+from app.db.store import ConsultaDTO, DataStore, UserDTO
+from app.models.consulta import Status
+from app.models.user import RecorrenciaTipo
 
 DURACAO_CONSULTA_MINUTOS = 50
 HORA_INICIO_ATENDIMENTO = 8
@@ -16,7 +16,7 @@ HORA_FIM_ATENDIMENTO = 18
 scheduling_lock = threading.Lock()
 
 
-def resolver_link_meet(paciente: User, link_custom: Optional[str] = None) -> str:
+def resolver_link_meet(paciente: UserDTO, link_custom: Optional[str] = None) -> str:
     """Resolve link do Meet (custom > padrão do paciente > fallback configurável)."""
     if link_custom and link_custom.strip():
         return link_custom.strip()
@@ -26,8 +26,8 @@ def resolver_link_meet(paciente: User, link_custom: Optional[str] = None) -> str
 
 
 def validar_regras_agendamento(
-    db: Session,
-    psicologa: User,
+    store: DataStore,
+    psicologa: UserDTO,
     data_hora_inicio_solicitada: datetime,
     consulta_id_ignorar: Optional[int] = None,
     exigir_antecedencia: bool = True,
@@ -77,43 +77,36 @@ def validar_regras_agendamento(
     inicio_utc = data_hora_inicio_solicitada.astimezone(timezone.utc)
     fim_utc = inicio_utc + timedelta(minutes=DURACAO_CONSULTA_MINUTOS)
 
-    query = db.query(Consultas).filter(
-        Consultas.psicologa_id == psicologa.id,
-        Consultas.status.in_([Status.CONFIRMADA, Status.PENDENTE_APROVACAO]),
-        Consultas.data_hora_inicio < fim_utc,
-        Consultas.data_hora_fim > inicio_utc,
-    )
-    if consulta_id_ignorar is not None:
-        query = query.filter(Consultas.id != consulta_id_ignorar)
-
-    if query.first():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Já existe uma consulta confirmada ou pendente neste horário.",
-        )
+    consultas = store.list_consultas(psicologa_id=psicologa.id)
+    for c in consultas:
+        if consulta_id_ignorar is not None and c.id == consulta_id_ignorar:
+            continue
+        if c.status not in (Status.CONFIRMADA, Status.PENDENTE_APROVACAO):
+            continue
+        if c.data_hora_inicio < fim_utc and c.data_hora_fim > inicio_utc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Já existe uma consulta confirmada ou pendente neste horário.",
+            )
 
     return fim_utc
 
 
-def obter_horarios_disponiveis(db: Session, psicologa: User, data_alvo: date) -> list[str]:
+def obter_horarios_disponiveis(store: DataStore, psicologa: UserDTO, data_alvo: date) -> list[str]:
     """Retorna slots livres (HH:MM) no fuso da psicóloga para a data informada."""
     if data_alvo.weekday() >= 5:
         return []
 
     fuso = ZoneInfo(psicologa.time_zone)
-    inicio_dia = datetime.combine(data_alvo, time(HORA_INICIO_ATENDIMENTO, 0), tzinfo=fuso)
-    fim_dia = datetime.combine(data_alvo, time(HORA_FIM_ATENDIMENTO, 0), tzinfo=fuso)
+    inicio_dia_utc = datetime.combine(data_alvo, time(HORA_INICIO_ATENDIMENTO, 0), tzinfo=fuso).astimezone(timezone.utc)
+    fim_dia_utc = datetime.combine(data_alvo, time(HORA_FIM_ATENDIMENTO, 0), tzinfo=fuso).astimezone(timezone.utc)
 
-    ocupadas = (
-        db.query(Consultas)
-        .filter(
-            Consultas.psicologa_id == psicologa.id,
-            Consultas.status.in_([Status.CONFIRMADA, Status.PENDENTE_APROVACAO]),
-            Consultas.data_hora_inicio >= inicio_dia.astimezone(timezone.utc),
-            Consultas.data_hora_inicio < fim_dia.astimezone(timezone.utc),
-        )
-        .all()
-    )
+    ocupadas = [
+        c
+        for c in store.list_consultas(psicologa_id=psicologa.id)
+        if c.status in (Status.CONFIRMADA, Status.PENDENTE_APROVACAO)
+        and inicio_dia_utc <= c.data_hora_inicio < fim_dia_utc
+    ]
     horas_ocupadas = {c.data_hora_inicio.astimezone(fuso).hour for c in ocupadas}
 
     agora = datetime.now(fuso)
@@ -126,11 +119,11 @@ def obter_horarios_disponiveis(db: Session, psicologa: User, data_alvo: date) ->
 
 
 def regenerar_consultas_recorrentes(
-    db: Session,
-    paciente: User,
-    psicologa: User,
+    store: DataStore,
+    paciente: UserDTO,
+    psicologa: UserDTO,
     semanas_horizonte: int = 4,
-) -> list[Consultas]:
+) -> list[ConsultaDTO]:
     """Cancela sessões futuras confirmadas e gera novas conforme horário fixo aprovado."""
     if (
         paciente.dia_semana_fixo is None
@@ -140,18 +133,19 @@ def regenerar_consultas_recorrentes(
         return []
 
     agora_utc = datetime.now(timezone.utc)
-    futuras = (
-        db.query(Consultas)
-        .filter(
-            Consultas.paciente_id == paciente.id,
-            Consultas.status == Status.CONFIRMADA,
-            Consultas.data_hora_inicio > agora_utc,
-        )
-        .all()
-    )
+    futuras = [
+        c
+        for c in store.list_consultas(paciente_id=paciente.id)
+        if c.status == Status.CONFIRMADA and c.data_hora_inicio > agora_utc
+    ]
     for c in futuras:
-        c.status = Status.CANCELADA
-        c.justificativa_recusa = "Substituída por alteração de horário fixo aprovada."
+        store.update_consulta(
+            c.id,
+            {
+                "status": Status.CANCELADA,
+                "justificativa_recusa": "Substituída por alteração de horário fixo aprovada.",
+            },
+        )
 
     hora_int = int(paciente.horario_fixo.split(":")[0])
     fuso = ZoneInfo(psicologa.time_zone)
@@ -161,34 +155,34 @@ def regenerar_consultas_recorrentes(
         dias_ate_alvo = 7
     primeiro_dia = hoje_local + timedelta(days=dias_ate_alvo)
 
+    existentes = store.list_consultas(psicologa_id=psicologa.id)
     passo_dias = 14 if paciente.tipo_recorrencia == RecorrenciaTipo.QUINZENAL else 7
-    criadas: list[Consultas] = []
+    criadas: list[ConsultaDTO] = []
+
     for i in range(semanas_horizonte):
         data_sessao = primeiro_dia + timedelta(days=i * passo_dias)
         inicio_local = datetime.combine(data_sessao, time(hora_int, 0), tzinfo=fuso)
         inicio_utc = inicio_local.astimezone(timezone.utc)
         fim_utc = inicio_utc + timedelta(minutes=DURACAO_CONSULTA_MINUTOS)
 
-        conflito = (
-            db.query(Consultas)
-            .filter(
-                Consultas.psicologa_id == psicologa.id,
-                Consultas.status.in_([Status.CONFIRMADA, Status.PENDENTE_APROVACAO]),
-                Consultas.data_hora_inicio < fim_utc,
-                Consultas.data_hora_fim > inicio_utc,
-            )
-            .first()
+        conflito = any(
+            c.status in (Status.CONFIRMADA, Status.PENDENTE_APROVACAO)
+            and c.data_hora_inicio < fim_utc
+            and c.data_hora_fim > inicio_utc
+            for c in existentes
         )
         if not conflito:
-            nova = Consultas(
-                psicologa_id=psicologa.id,
-                paciente_id=paciente.id,
-                data_hora_inicio=inicio_utc,
-                data_hora_fim=fim_utc,
-                status=Status.CONFIRMADA,
-                link_reuniao=resolver_link_meet(paciente),
+            nova = store.create_consulta(
+                {
+                    "psicologa_id": psicologa.id,
+                    "paciente_id": paciente.id,
+                    "data_hora_inicio": inicio_utc,
+                    "data_hora_fim": fim_utc,
+                    "status": Status.CONFIRMADA,
+                    "link_reuniao": resolver_link_meet(paciente),
+                }
             )
-            db.add(nova)
             criadas.append(nova)
+            existentes.append(nova)
 
     return criadas

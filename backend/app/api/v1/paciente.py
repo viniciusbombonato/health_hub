@@ -1,12 +1,11 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
 
 from app.core.security import require_paciente
-from app.db.engine import get_db
-from app.models.consulta import Consultas, Status
-from app.models.solicitacao_horario import SolicitacaoHorarioFixo, StatusSolicitacao
-from app.models.user import RecorrenciaTipo, User
+from app.db.store import ConsultaDTO, DataStore, UserDTO, get_store
+from app.models.consulta import Status
+from app.models.solicitacao_horario import StatusSolicitacao
+from app.models.user import RecorrenciaTipo
 from app.schemas.domain import (
     ConsultaOut,
     ConsultaReagendarRequest,
@@ -24,23 +23,17 @@ router = APIRouter(prefix="/paciente", tags=["Paciente"])
 
 @router.get("/dashboard")
 def paciente_dashboard(
-    current_user: User = Depends(require_paciente),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_paciente),
+    store: DataStore = Depends(get_store),
 ):
     agora_utc = datetime.now(timezone.utc)
     psicologo = (
-        db.query(User).filter(User.id == current_user.psicologo_responsavel_id).first()
+        store.get_user_by_id(current_user.psicologo_responsavel_id)
         if current_user.psicologo_responsavel_id
         else None
     )
 
-    consultas = (
-        db.query(Consultas)
-        .filter(Consultas.paciente_id == current_user.id)
-        .order_by(Consultas.data_hora_inicio.asc())
-        .all()
-    )
-
+    consultas = store.list_consultas(paciente_id=current_user.id)
     futuras = [
         c
         for c in consultas
@@ -50,17 +43,12 @@ def paciente_dashboard(
     proxima = futuras[0] if futuras else None
     realizadas_count = sum(1 for c in consultas if c.status == Status.REALIZADA)
 
-    solicitacao_pendente = (
-        db.query(SolicitacaoHorarioFixo)
-        .filter(
-            SolicitacaoHorarioFixo.paciente_id == current_user.id,
-            SolicitacaoHorarioFixo.status == StatusSolicitacao.PENDENTE,
-        )
-        .order_by(SolicitacaoHorarioFixo.criado_em.desc())
-        .first()
+    sols = store.list_solicitacoes(
+        paciente_id=current_user.id, status=StatusSolicitacao.PENDENTE
     )
+    solicitacao_pendente = sols[0] if sols else None
 
-    def _to_out(c: Consultas) -> dict:
+    def _to_out(c: ConsultaDTO) -> dict:
         out = ConsultaOut.model_validate(c).model_dump()
         out["psicologa_nome"] = psicologo.full_name if psicologo else None
         return out
@@ -74,12 +62,7 @@ def paciente_dashboard(
             "dia_semana_fixo": current_user.dia_semana_fixo,
             "horario_fixo": current_user.horario_fixo,
         },
-        "psicologo": {
-            "id": psicologo.id,
-            "full_name": psicologo.full_name,
-        }
-        if psicologo
-        else None,
+        "psicologo": {"id": psicologo.id, "full_name": psicologo.full_name} if psicologo else None,
         "resumo": {
             "consultas_realizadas": realizadas_count,
             "consultas_futuras": len(futuras),
@@ -99,15 +82,11 @@ def paciente_dashboard(
 def solicitar_reagendamento_sessao(
     consulta_id: int,
     payload: ConsultaReagendarRequest,
-    current_user: User = Depends(require_paciente),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_paciente),
+    store: DataStore = Depends(get_store),
 ):
-    consulta = (
-        db.query(Consultas)
-        .filter(Consultas.id == consulta_id, Consultas.paciente_id == current_user.id)
-        .first()
-    )
-    if not consulta:
+    consulta = store.get_consulta_by_id(consulta_id)
+    if not consulta or consulta.paciente_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
     if consulta.status not in (Status.CONFIRMADA, Status.PENDENTE_APROVACAO):
         raise HTTPException(
@@ -115,63 +94,56 @@ def solicitar_reagendamento_sessao(
             detail="Apenas consultas confirmadas ou pendentes podem ser reagendadas.",
         )
 
-    psicologa = db.query(User).filter(User.id == consulta.psicologa_id).first()
+    psicologa = store.get_user_by_id(consulta.psicologa_id)
     if not psicologa:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Psicólogo não encontrado.")
 
     with scheduling_lock:
         fim_utc = validar_regras_agendamento(
-            db=db,
+            store=store,
             psicologa=psicologa,
             data_hora_inicio_solicitada=payload.data_hora_inicio,
             consulta_id_ignorar=consulta.id,
             exigir_antecedencia=True,
         )
 
-        nova_proposta = Consultas(
-            psicologa_id=psicologa.id,
-            paciente_id=current_user.id,
-            data_hora_inicio=payload.data_hora_inicio.astimezone(timezone.utc),
-            data_hora_fim=fim_utc,
-            status=Status.PENDENTE_APROVACAO,
-            link_reuniao=consulta.link_reuniao or resolver_link_meet(current_user),
-            reagendamento_de_id=consulta.id,
+        nova_proposta = store.create_consulta(
+            {
+                "psicologa_id": psicologa.id,
+                "paciente_id": current_user.id,
+                "data_hora_inicio": payload.data_hora_inicio.astimezone(timezone.utc),
+                "data_hora_fim": fim_utc,
+                "status": Status.PENDENTE_APROVACAO,
+                "link_reuniao": consulta.link_reuniao or resolver_link_meet(current_user),
+                "reagendamento_de_id": consulta.id,
+            }
         )
-        db.add(nova_proposta)
-        db.commit()
-        db.refresh(nova_proposta)
     return ConsultaOut.model_validate(nova_proposta)
 
 
 @router.post("/consultas/{consulta_id}/cancelar", response_model=ConsultaOut)
 def cancelar_sessao_paciente(
     consulta_id: int,
-    current_user: User = Depends(require_paciente),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_paciente),
+    store: DataStore = Depends(get_store),
 ):
-    consulta = (
-        db.query(Consultas)
-        .filter(Consultas.id == consulta_id, Consultas.paciente_id == current_user.id)
-        .first()
-    )
-    if not consulta:
+    consulta = store.get_consulta_by_id(consulta_id)
+    if not consulta or consulta.paciente_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
     if consulta.status == Status.REALIZADA:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Não é possível cancelar uma consulta já realizada.",
         )
-    consulta.status = Status.CANCELADA
-    db.commit()
-    db.refresh(consulta)
-    return ConsultaOut.model_validate(consulta)
+    atualizada = store.update_consulta(consulta.id, {"status": Status.CANCELADA})
+    return ConsultaOut.model_validate(atualizada)
 
 
 @router.post("/horario-fixo/solicitar", response_model=SolicitacaoHorarioFixoOut)
 def solicitar_alteracao_horario_fixo(
     payload: SolicitacaoHorarioFixoCreate,
-    current_user: User = Depends(require_paciente),
-    db: Session = Depends(get_db),
+    current_user: UserDTO = Depends(require_paciente),
+    store: DataStore = Depends(get_store),
 ):
     if payload.novo_tipo_recorrencia not in (RecorrenciaTipo.SEMANAL, RecorrenciaTipo.QUINZENAL):
         raise HTTPException(
@@ -191,16 +163,15 @@ def solicitar_alteracao_horario_fixo(
             detail="Horário fixo deve estar entre 08:00 e 17:00.",
         )
 
-    sol = SolicitacaoHorarioFixo(
-        paciente_id=current_user.id,
-        psicologa_id=current_user.psicologo_responsavel_id,
-        novo_tipo_recorrencia=payload.novo_tipo_recorrencia,
-        novo_dia_semana=payload.novo_dia_semana,
-        novo_horario=payload.novo_horario,
-        justificativa=payload.justificativa,
-        status=StatusSolicitacao.PENDENTE,
+    sol = store.create_solicitacao(
+        {
+            "paciente_id": current_user.id,
+            "psicologa_id": current_user.psicologo_responsavel_id,
+            "novo_tipo_recorrencia": payload.novo_tipo_recorrencia,
+            "novo_dia_semana": payload.novo_dia_semana,
+            "novo_horario": payload.novo_horario,
+            "justificativa": payload.justificativa,
+            "status": StatusSolicitacao.PENDENTE,
+        }
     )
-    db.add(sol)
-    db.commit()
-    db.refresh(sol)
     return SolicitacaoHorarioFixoOut.model_validate(sol)

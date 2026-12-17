@@ -5,6 +5,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db.engine import Base, get_db
 from app.db.seed import seed_initial_data
+from app.db.store import SqlAlchemyStore, get_store
 from app.main import app
 
 
@@ -18,7 +19,7 @@ def session_factory(tmp_path):
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
     with TestingSessionLocal() as db:
-        seed_initial_data(db)
+        seed_initial_data(SqlAlchemyStore(db))
     try:
         yield TestingSessionLocal
     finally:
@@ -34,6 +35,13 @@ def db_session(session_factory):
 
 @pytest.fixture()
 def client(session_factory):
+    def override_get_store():
+        db = session_factory()
+        try:
+            yield SqlAlchemyStore(db)
+        finally:
+            db.close()
+
     def override_get_db():
         db = session_factory()
         try:
@@ -41,6 +49,7 @@ def client(session_factory):
         finally:
             db.close()
 
+    app.dependency_overrides[get_store] = override_get_store
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as c:
         yield c
