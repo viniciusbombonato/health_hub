@@ -1,0 +1,292 @@
+import { apiRequest } from "./lib/api-client";
+import { buildSessionCookie, clearSessionCookie, getCookie, SESSION_COOKIE } from "./lib/session";
+import { renderHomePage, renderLoginPage } from "./views/pages/auth";
+import { renderPacienteDashboard } from "./views/pages/paciente";
+import {
+  renderConsultaModalPartial,
+  renderEditarPacienteModal,
+  renderNovoPacientePage,
+  renderPacientesTableRows,
+  renderPsicologoHome,
+  renderPsicologoInsights,
+  renderPsicologoPacientes,
+  renderRelatoriosModal,
+} from "./views/pages/psicologo";
+
+const PORT = Number(process.env.PORT ?? 3000);
+
+function htmlResponse(html: string, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(html, {
+    status,
+    headers: { "Content-Type": "text/html; charset=utf-8", ...headers },
+  });
+}
+
+function redirect(location: string, headers: Record<string, string> = {}): Response {
+  return new Response(null, { status: 303, headers: { Location: location, ...headers } });
+}
+
+async function getCurrentUser(token: string | null) {
+  if (!token) return null;
+  const res = await apiRequest("/auth/me", { token });
+  return res.ok ? res.data : null;
+}
+
+Bun.serve({
+  port: PORT,
+  async fetch(req) {
+    const url = new URL(req.url);
+    const path = url.pathname;
+    const method = req.method;
+    const token = getCookie(req, SESSION_COOKIE);
+
+    // Assets estáticos compilados (Tailwind + DaisyUI)
+    if (path === "/public/app.css") {
+      const file = Bun.file("./src/public/app.css");
+      if (await file.exists()) {
+        return new Response(file, { headers: { "Content-Type": "text/css; charset=utf-8" } });
+      }
+      return new Response("CSS não compilado", { status: 404 });
+    }
+
+    // Home e Login
+    if (path === "/" && method === "GET") {
+      return htmlResponse(renderHomePage());
+    }
+    if (path === "/login" && method === "GET") {
+      return htmlResponse(renderLoginPage());
+    }
+
+    if (path === "/auth/login" && method === "POST") {
+      const form = await req.formData();
+      const username = String(form.get("username") ?? "");
+      const password = String(form.get("password") ?? "");
+      const res = await apiRequest("/auth/login", {
+        method: "POST",
+        body: { username, password },
+      });
+      if (!res.ok) {
+        return htmlResponse(renderLoginPage(res.errorMessage ?? "Credenciais inválidas."), 401);
+      }
+      const dest = res.data.user.tipo === "psicologo" ? "/painel-psicologo" : "/painel-paciente";
+      return redirect(dest, { "Set-Cookie": buildSessionCookie(res.data.access_token) });
+    }
+
+    if (path === "/auth/logout" && method === "POST") {
+      return redirect("/login", { "Set-Cookie": clearSessionCookie() });
+    }
+
+    // Rotas do Paciente
+    if (path === "/painel-paciente" && method === "GET") {
+      const user = await getCurrentUser(token);
+      if (!user) return redirect("/login");
+      if (user.tipo !== "paciente") return redirect("/painel-psicologo");
+      const dash = await apiRequest("/paciente/dashboard", { token });
+      if (!dash.ok) return htmlResponse(renderLoginPage(dash.errorMessage), 401);
+      const msg = url.searchParams.get("msg");
+      const err = url.searchParams.get("err");
+      const feedback = err
+        ? { type: "error" as const, text: err }
+        : msg
+        ? { type: "success" as const, text: msg }
+        : undefined;
+      return htmlResponse(renderPacienteDashboard(dash.data, feedback));
+    }
+
+    const pacReagendarMatch = path.match(/^\/paciente\/consultas\/(\d+)\/reagendar$/);
+    if (pacReagendarMatch && method === "POST") {
+      const form = await req.formData();
+      const rawDt = String(form.get("data_hora_inicio") ?? "");
+      const isoDt = rawDt ? new Date(rawDt).toISOString() : "";
+      const res = await apiRequest(`/paciente/consultas/${pacReagendarMatch[1]}/reagendar`, {
+        method: "POST",
+        token,
+        body: { data_hora_inicio: isoDt },
+      });
+      const param = res.ok
+        ? `msg=${encodeURIComponent("Solicitação de reagendamento enviada para aprovação.")}`
+        : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao reagendar.")}`;
+      return redirect(`/painel-paciente?${param}`);
+    }
+
+    const pacCancelarMatch = path.match(/^\/paciente\/consultas\/(\d+)\/cancelar$/);
+    if (pacCancelarMatch && method === "POST") {
+      const res = await apiRequest(`/paciente/consultas/${pacCancelarMatch[1]}/cancelar`, {
+        method: "POST",
+        token,
+      });
+      const param = res.ok
+        ? `msg=${encodeURIComponent("Sessão cancelada.")}`
+        : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao cancelar.")}`;
+      return redirect(`/painel-paciente?${param}`);
+    }
+
+    if (path === "/paciente/horario-fixo/solicitar" && method === "POST") {
+      const form = await req.formData();
+      const res = await apiRequest("/paciente/horario-fixo/solicitar", {
+        method: "POST",
+        token,
+        body: {
+          novo_tipo_recorrencia: String(form.get("novo_tipo_recorrencia") ?? "semanal"),
+          novo_dia_semana: Number(form.get("novo_dia_semana") ?? 0),
+          novo_horario: String(form.get("novo_horario") ?? "09:00"),
+          justificativa: String(form.get("justificativa") ?? "") || null,
+        },
+      });
+      const param = res.ok
+        ? `msg=${encodeURIComponent("Solicitação de horário fixo enviada para aprovação.")}`
+        : `err=${encodeURIComponent(res.errorMessage ?? "Erro na solicitação.")}`;
+      return redirect(`/painel-paciente?${param}`);
+    }
+
+    // Rotas do Psicólogo
+    if (path.startsWith("/painel-psicologo") || path.startsWith("/psicologo") || path.startsWith("/partials/psicologo")) {
+      const user = await getCurrentUser(token);
+      if (!user) return redirect("/login");
+      if (user.tipo !== "psicologo") return redirect("/painel-paciente");
+
+      if (path === "/painel-psicologo" && method === "GET") {
+        const weekStart = url.searchParams.get("week_start");
+        const q = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : "";
+        const home = await apiRequest(`/psicologo/home${q}`, { token });
+        return htmlResponse(renderPsicologoHome(user, home.data));
+      }
+
+      if (path === "/painel-psicologo/insights" && method === "GET") {
+        const ins = await apiRequest("/psicologo/insights", { token });
+        return htmlResponse(renderPsicologoInsights(user, ins.data));
+      }
+
+      if (path === "/painel-psicologo/pacientes" && method === "GET") {
+        const pacs = await apiRequest("/psicologo/pacientes", { token });
+        return htmlResponse(renderPsicologoPacientes(user, pacs.data));
+      }
+
+      if (path === "/painel-psicologo/novo-paciente" && method === "GET") {
+        return htmlResponse(renderNovoPacientePage(user));
+      }
+
+      if (path === "/psicologo/pacientes/novo" && method === "POST") {
+        const form = await req.formData();
+        const res = await apiRequest("/psicologo/pacientes", {
+          method: "POST",
+          token,
+          body: {
+            full_name: String(form.get("full_name") ?? ""),
+            age: Number(form.get("age") ?? 18),
+            phone: String(form.get("phone") ?? ""),
+            country: String(form.get("country") ?? "BR"),
+            time_zone: String(form.get("time_zone") ?? "America/Sao_Paulo"),
+            tipo_recorrencia: String(form.get("tipo_recorrencia") ?? "semanal"),
+            dia_semana_fixo: Number(form.get("dia_semana_fixo") ?? 0),
+            horario_fixo: String(form.get("horario_fixo") ?? "09:00"),
+            link_meet_padrao: String(form.get("link_meet_padrao") ?? "") || null,
+          },
+        });
+        if (!res.ok) {
+          return htmlResponse(renderNovoPacientePage(user, undefined, res.errorMessage), res.status);
+        }
+        return htmlResponse(renderNovoPacientePage(user, res.data));
+      }
+
+      // Partials HTMX4
+      const partialConsulta = path.match(/^\/partials\/psicologo\/consultas\/(\d+)$/);
+      if (partialConsulta && method === "GET") {
+        const det = await apiRequest(`/psicologo/consultas/${partialConsulta[1]}`, { token });
+        if (!det.ok) return htmlResponse(`<p class="text-error">${det.errorMessage}</p>`, det.status);
+        return htmlResponse(renderConsultaModalPartial(det.data, user.time_zone));
+      }
+
+      if (path === "/partials/psicologo/pacientes" && method === "GET") {
+        const q = url.searchParams.get("q") ?? "";
+        const pacs = await apiRequest(`/psicologo/pacientes?q=${encodeURIComponent(q)}`, { token });
+        return htmlResponse(renderPacientesTableRows(pacs.data ?? []));
+      }
+
+      const partialEditPac = path.match(/^\/partials\/psicologo\/pacientes\/(\d+)\/editar$/);
+      if (partialEditPac && method === "GET") {
+        const pacs = await apiRequest("/psicologo/pacientes", { token });
+        const found = (pacs.data ?? []).find((x: any) => String(x.id) === partialEditPac[1]);
+        if (!found) return htmlResponse("<p>Paciente não encontrado.</p>", 404);
+        return htmlResponse(renderEditarPacienteModal(found));
+      }
+
+      const partialRel = path.match(/^\/partials\/psicologo\/pacientes\/(\d+)\/relatorios$/);
+      if (partialRel && method === "GET") {
+        const rels = await apiRequest(`/psicologo/pacientes/${partialRel[1]}/relatorios`, { token });
+        if (!rels.ok) return htmlResponse(`<p class="text-error">${rels.errorMessage}</p>`, rels.status);
+        return htmlResponse(renderRelatoriosModal(rels.data));
+      }
+      if (partialRel && method === "POST") {
+        const form = await req.formData();
+        await apiRequest(`/psicologo/pacientes/${partialRel[1]}/relatorios`, {
+          method: "POST",
+          token,
+          body: {
+            titulo: String(form.get("titulo") ?? ""),
+            conteudo: String(form.get("conteudo") ?? ""),
+          },
+        });
+        const rels = await apiRequest(`/psicologo/pacientes/${partialRel[1]}/relatorios`, { token });
+        return htmlResponse(renderRelatoriosModal(rels.data));
+      }
+
+      // Ações POST do Psicólogo
+      const postEditPac = path.match(/^\/psicologo\/pacientes\/(\d+)\/editar$/);
+      if (postEditPac && method === "POST") {
+        const form = await req.formData();
+        await apiRequest(`/psicologo/pacientes/${postEditPac[1]}`, {
+          method: "PATCH",
+          token,
+          body: {
+            phone: String(form.get("phone") ?? ""),
+            tipo_recorrencia: String(form.get("tipo_recorrencia") ?? "semanal"),
+            dia_semana_fixo: Number(form.get("dia_semana_fixo") ?? 0),
+            horario_fixo: String(form.get("horario_fixo") ?? "09:00"),
+            link_meet_padrao: String(form.get("link_meet_padrao") ?? "") || null,
+            ativo: form.get("ativo") === "true",
+          },
+        });
+        return redirect("/painel-psicologo/pacientes");
+      }
+
+      const postConsultaAction = path.match(/^\/psicologo\/consultas\/(\d+)\/(aprovar|recusar|cancelar|reagendar)$/);
+      if (postConsultaAction && method === "POST") {
+        const [, id, action] = postConsultaAction;
+        if (action === "reagendar") {
+          const form = await req.formData();
+          const rawDt = String(form.get("data_hora_inicio") ?? "");
+          await apiRequest(`/psicologo/consultas/${id}/reagendar`, {
+            method: "PATCH",
+            token,
+            body: { data_hora_inicio: rawDt ? new Date(rawDt).toISOString() : "" },
+          });
+        } else if (action === "recusar") {
+          await apiRequest(`/psicologo/consultas/${id}/recusar`, {
+            method: "POST",
+            token,
+            body: { justificativa: "Recusado pelo psicólogo." },
+          });
+        } else {
+          await apiRequest(`/psicologo/consultas/${id}/${action}`, { method: "POST", token });
+        }
+        return redirect("/painel-psicologo");
+      }
+
+      const postHorarioAction = path.match(/^\/psicologo\/horario-fixo\/(\d+)\/(aprovar|recusar)$/);
+      if (postHorarioAction && method === "POST") {
+        const [, id, action] = postHorarioAction;
+        await apiRequest(`/psicologo/horario-fixo/${id}/${action}`, {
+          method: "POST",
+          token,
+          body: action === "recusar" ? { justificativa: "Indisponível no momento." } : undefined,
+        });
+        return redirect("/painel-psicologo");
+      }
+    }
+
+    return new Response("Página não encontrada", { status: 404 });
+  },
+});
+
+console.log(`Health Hub Frontend BFF (Bun) rodando em http://localhost:${PORT}`);

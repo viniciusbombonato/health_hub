@@ -1,0 +1,27 @@
+[project]
+name = "health-hub-backend"
+version = "0.4.0"
+description = "Health Hub REST API - Agendamento de Consultas de Psicologia com LGPD e Evolution API"
+requires-python = ">=3.14"
+dependencies = [
+    "apscheduler>=3.11.3",
+    "bcrypt>=5.0.0",
+    "cryptography>=44.0.0",
+    "fastapi[standard]>=0.142.0",
+    "httpx>=0.28.1",
+    "phonenumbers>=9.0.43",
+    "psycopg[binary]>=3.2.0",
+    "pycountry>=26.2.16",
+    "pydantic-settings>=2.15.0",
+    "pyjwt>=2.15.1",
+    "sqlalchemy>=2.1.8",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
