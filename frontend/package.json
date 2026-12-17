@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:css": "bunx tailwindcss -i ./src/styles/app.css -o ./src/public/app.css --minify",
-    "watch:css": "bunx tailwindcss -i ./src/styles/app.css -o ./src/public/app.css --watch",
+    "build:css": "bunx @tailwindcss/cli -i ./src/styles/app.css -o ./src/public/app.css --minify",
+    "watch:css": "bunx @tailwindcss/cli -i ./src/styles/app.css -o ./src/public/app.css --watch",
     "dev": "bun --watch src/server.ts",
     "start": "bun src/server.ts"
   },
