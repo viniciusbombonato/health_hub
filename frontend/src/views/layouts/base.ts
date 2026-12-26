@@ -31,6 +31,58 @@ export function renderLayout(opts: {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(opts.title)} — Health Hub</title>
   <link rel="stylesheet" href="/public/app.css" />
+  <style>
+    :root {
+      --color-primary: #0f766e;
+      --color-primary-content: #ffffff;
+      --color-secondary: #75310f;
+      --color-accent: #ca815e;
+      --hh-mint: #9af5ed;
+    }
+    body {
+      background-color: #f4f8f7 !important;
+      color: #0f172a !important;
+    }
+    .btn-primary {
+      background-color: #0f766e !important;
+      border-color: #0f766e !important;
+      color: #ffffff !important;
+    }
+    .btn-primary:hover {
+      background-color: #0b5c55 !important;
+      border-color: #0b5c55 !important;
+    }
+    .btn-secondary-warm {
+      background-color: #75310f !important;
+      border-color: #75310f !important;
+      color: #ffffff !important;
+    }
+    .btn-secondary-warm:hover {
+      background-color: #5c250a !important;
+    }
+    .text-primary { color: #0f766e !important; }
+    .border-l-primary { border-left-color: #0f766e !important; }
+    .hh-cal-confirmada {
+      background-color: #dcfce7 !important;
+      border: 1px solid #16a34a !important;
+      color: #14532d !important;
+    }
+    .hh-cal-pendente {
+      background-color: #f3e8ff !important;
+      border: 1px solid #9333ea !important;
+      color: #3b0764 !important;
+    }
+    .hh-cal-realizada {
+      background-color: #9af5ed !important;
+      border: 1px solid #0f766e !important;
+      color: #083b36 !important;
+    }
+    .hh-cal-cancelada {
+      background-color: #f8ebe5 !important;
+      border: 1px solid #ca815e !important;
+      color: #75310f !important;
+    }
+  </style>
   <script src="https://unpkg.com/htmx.org@4.0.2/dist/htmx.min.js"></script>
   <script src="https://unpkg.com/htmx.org@4.0.2/dist/ext/hx-live.min.js"></script>
 </head>
@@ -89,6 +141,24 @@ export function renderLayout(opts: {
   </footer>
 
   <script>
+    function abrirModalCarregando() {
+      const box = document.getElementById("modal-box");
+      const dlg = document.getElementById("modal-root");
+      if (box) {
+        box.innerHTML = '<div class="py-8 text-center text-sm text-slate-600">Carregando...</div>';
+      }
+      if (dlg && !dlg.open) {
+        dlg.showModal();
+      }
+    }
+
+    document.addEventListener("click", function (evt) {
+      const trigger = evt.target && evt.target.closest ? evt.target.closest('[hx-target="#modal-box"]') : null;
+      if (trigger) {
+        abrirModalCarregando();
+      }
+    });
+
     document.body.addEventListener("htmx:after:request", function (evt) {
       const target = evt.detail?.target;
       if (target && target.id === "modal-box") {

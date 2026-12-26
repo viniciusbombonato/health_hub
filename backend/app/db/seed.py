@@ -19,14 +19,30 @@ _PACIENTES_SEED = [
     ("Thiago Almeida", "thiago.almeida", 33, "JP", "Asia/Tokyo", "+819012340108", RecorrenciaTipo.SEMANAL, 3, "10:00"),
     ("Fernanda Lima", "fernanda.lima", 36, "DE", "Europe/Berlin", "+4915123450109", RecorrenciaTipo.QUINZENAL, 4, "11:00"),
     ("Gabriel Santos", "gabriel.santos", 30, "BR", "America/Sao_Paulo", "+5531991001010", RecorrenciaTipo.SEMANAL, 4, "15:00"),
+    ("Beatriz Nogueira", "beatriz.nogueira", 28, "BR", "America/Sao_Paulo", "+5511991001011", RecorrenciaTipo.SEMANAL, 0, "10:00"),
+    ("Bruno Carvalho", "bruno.carvalho", 44, "FR", "Europe/Paris", "+33612345012", RecorrenciaTipo.QUINZENAL, 0, "16:00"),
+    ("Larissa Martins", "larissa.martins", 26, "BR", "America/Sao_Paulo", "+5541991001013", RecorrenciaTipo.SEMANAL, 1, "08:00"),
+    ("Diego Ribeiro", "diego.ribeiro", 39, "IT", "Europe/Rome", "+393471234014", RecorrenciaTipo.SEMANAL, 1, "13:00"),
+    ("Sofia Duarte", "sofia.duarte", 32, "PT", "Europe/Lisbon", "+351913001015", RecorrenciaTipo.QUINZENAL, 2, "09:00"),
+    ("Mateus Azevedo", "mateus.azevedo", 24, "AU", "Australia/Sydney", "+61412345016", RecorrenciaTipo.SEMANAL, 2, "14:00"),
+    ("Helena Barros", "helena.barros", 47, "BR", "America/Sao_Paulo", "+5551991001017", RecorrenciaTipo.SEMANAL, 3, "13:00"),
+    ("Vinícius Teixeira", "vinicius.teixeira", 35, "IE", "Europe/Dublin", "+353871234018", RecorrenciaTipo.QUINZENAL, 3, "15:00"),
+    ("Isabela Correia", "isabela.correia", 29, "BR", "America/Sao_Paulo", "+5581991001019", RecorrenciaTipo.SEMANAL, 4, "08:00"),
+    ("Eduardo Monteiro", "eduardo.monteiro", 37, "US", "America/Chicago", "+13125550120", RecorrenciaTipo.QUINZENAL, 4, "16:00"),
+]
+
+_RELATORIOS_FICTICIOS = [
+    ("Anamnese e Queixa Principal", "Paciente relata sobrecarga no trabalho e dificuldade para desacelerar no período noturno. Estabelecidos objetivos terapêuticos iniciais."),
+    ("Evolução Clínica - Semana 2", "Boa adesão às técnicas de respiração diafragmática e diário de pensamentos. Melhora perceptível na qualidade do sono."),
+    ("Acompanhamento de Rotina", "Paciente trouxe reflexões sobre limites interpessoais e comunicação assertiva no ambiente familiar."),
+    ("Revisão de Plano Terapêutico", "Consolidados avanços no manejo da ansiedade. Mantida frequência de sessões para fortalecimento de autonomia."),
 ]
 
 
 def seed_initial_data(store: DataStore) -> None:
-    """Cria psicólogo admin e 10 pacientes com histórico, agenda semanal e relatórios LGPD."""
+    """Cria psicólogo admin e 20 pacientes com histórico, agenda semanal, pendências, cancelamentos e relatórios LGPD."""
     existing_admin = store.get_user_by_username("admin")
     if existing_admin:
-        # Garante hash bcrypt válido caso exista registro legado
         if not existing_admin.password_hash.startswith("$2"):
             existing_admin = store.update_user(
                 existing_admin.id,
@@ -98,26 +114,10 @@ def seed_initial_data(store: DataStore) -> None:
             }
         )
 
-        # 2. Sessão da semana atual ou próxima semana
+        # 2. Sessão da semana atual + próxima semana (recorrência)
         data_atual = inicio_semana + timedelta(days=dia_sem)
         ini_atual = datetime.combine(data_atual, time(hora_int, 0), tzinfo=fuso_psi).astimezone(timezone.utc)
-        if ini_atual <= agora_utc:
-            status_atual = Status.REALIZADA
-            data_futura = data_atual + timedelta(days=7)
-            ini_futura = datetime.combine(data_futura, time(hora_int, 0), tzinfo=fuso_psi).astimezone(timezone.utc)
-            store.create_consulta(
-                {
-                    "psicologa_id": admin.id,
-                    "paciente_id": p.id,
-                    "data_hora_inicio": ini_futura,
-                    "data_hora_fim": ini_futura + timedelta(minutes=50),
-                    "status": Status.CONFIRMADA,
-                    "link_reuniao": p.link_meet_padrao,
-                }
-            )
-        else:
-            status_atual = Status.CONFIRMADA
-
+        status_atual = Status.REALIZADA if ini_atual <= agora_utc else Status.CONFIRMADA
         store.create_consulta(
             {
                 "psicologa_id": admin.id,
@@ -129,7 +129,21 @@ def seed_initial_data(store: DataStore) -> None:
             }
         )
 
-        # 3. Canceladas e pendentes
+        passo_dias = 14 if p.tipo_recorrencia == RecorrenciaTipo.QUINZENAL else 7
+        data_futura = data_atual + timedelta(days=passo_dias)
+        ini_futura = datetime.combine(data_futura, time(hora_int, 0), tzinfo=fuso_psi).astimezone(timezone.utc)
+        store.create_consulta(
+            {
+                "psicologa_id": admin.id,
+                "paciente_id": p.id,
+                "data_hora_inicio": ini_futura,
+                "data_hora_fim": ini_futura + timedelta(minutes=50),
+                "status": Status.CONFIRMADA,
+                "link_reuniao": p.link_meet_padrao,
+            }
+        )
+
+        # 3. 2 horários cancelados
         if idx in (1, 4):
             data_canc = inicio_semana + timedelta(days=dia_sem)
             ini_canc = datetime.combine(data_canc, time(17, 0), tzinfo=fuso_psi).astimezone(timezone.utc)
@@ -145,9 +159,10 @@ def seed_initial_data(store: DataStore) -> None:
                 }
             )
 
-        if idx == 2:
-            data_pend = inicio_semana + timedelta(days=7 + 3)
-            ini_pend = datetime.combine(data_pend, time(16, 0), tzinfo=fuso_psi).astimezone(timezone.utc)
+        # 4. 2 horários pendentes para confirmar (semana atual/próxima)
+        if idx in (2, 7):
+            data_pend = inicio_semana + timedelta(days=dia_sem)
+            ini_pend = datetime.combine(data_pend, time(12, 0), tzinfo=fuso_psi).astimezone(timezone.utc)
             store.create_consulta(
                 {
                     "psicologa_id": admin.id,
@@ -159,20 +174,31 @@ def seed_initial_data(store: DataStore) -> None:
                 }
             )
 
-        # 4. Relatórios iniciais criptografados (LGPD)
-        if idx < 3:
+        # 5. Relatórios fictícios criptografados (LGPD) para os primeiros 10 pacientes
+        if idx < 10:
+            titulo_1, texto_1 = _RELATORIOS_FICTICIOS[idx % len(_RELATORIOS_FICTICIOS)]
             store.create_relatorio(
                 {
                     "paciente_id": p.id,
                     "psicologa_id": admin.id,
-                    "titulo": "Avaliação Inicial e Evolução Clínica",
+                    "titulo": titulo_1,
                     "conteudo_criptografado": cifrar_texto_lgpd(
-                        f"Paciente {p.full_name} apresentou boa adesão ao plano "
-                        f"{p.tipo_recorrencia.value if p.tipo_recorrencia else 'semanal'}. "
-                        "Evolução positiva na regulação emocional e rotina de sono."
+                        f"[{p.full_name}] {texto_1}"
                     ),
                 }
             )
+            if idx % 2 == 0:
+                titulo_2, texto_2 = _RELATORIOS_FICTICIOS[(idx + 1) % len(_RELATORIOS_FICTICIOS)]
+                store.create_relatorio(
+                    {
+                        "paciente_id": p.id,
+                        "psicologa_id": admin.id,
+                        "titulo": titulo_2,
+                        "conteudo_criptografado": cifrar_texto_lgpd(
+                            f"[{p.full_name}] {texto_2}"
+                        ),
+                    }
+                )
 
     store.create_solicitacao(
         {

@@ -26,9 +26,13 @@ class Settings(BaseSettings):
     EVOLUTION_INSTANCE: str = ""
     REMINDER_LEAD_HOURS: int = 24
 
-    # Google Meet fallback
+    # Google Meet / Calendar (OAuth2)
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REDIRECT_URI: str = ""
     MEET_FALLBACK_URL: str = "https://meet.google.com/lookup/health-hub-sessao"
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    FRONTEND_URL: str = "http://localhost:3000"
 
     model_config = SettingsConfigDict(
         env_file=".env",

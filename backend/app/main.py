@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import inspect, text
 
 from app.api.v1.router import api_router
 from app.core.config import settings
@@ -13,10 +14,26 @@ from app.services.scheduler import iniciar_agendador, parar_agendador
 logger = logging.getLogger("health_hub.main")
 
 
+def _garantir_colunas_integracoes() -> None:
+    """Adiciona colunas novas de integração em bancos já existentes sem quebrar o startup."""
+    insp = inspect(engine)
+    migracoes = [
+        ("users", "google_refresh_token_cifrado", "TEXT"),
+        ("consultas", "google_event_id", "VARCHAR(255)"),
+    ]
+    with engine.begin() as conn:
+        for tabela, coluna, tipo_sql in migracoes:
+            if insp.has_table(tabela):
+                colunas = {c["name"] for c in insp.get_columns(tabela)}
+                if coluna not in colunas:
+                    conn.execute(text(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo_sql}"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if settings.PERSISTENCE_BACKEND.lower() != "nocodebackend":
         Base.metadata.create_all(bind=engine)
+        _garantir_colunas_integracoes()
     store, db = create_store()
     try:
         seed_initial_data(store)

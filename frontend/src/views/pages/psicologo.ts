@@ -46,7 +46,12 @@ function statusBadgeClass(status: string): string {
   }
 }
 
-export function renderPsicologoHome(user: any, homeData: any): string {
+export function renderPsicologoHome(
+  user: any,
+  homeData: any,
+  integracoes?: any,
+  banner?: { type: "success" | "error"; text: string }
+): string {
   const tz = homeData.time_zone || "America/Sao_Paulo";
   const prox = homeData.proxima_consulta;
   const proxFmt = prox ? fmtLocal(prox.data_hora_inicio, tz) : null;
@@ -69,24 +74,29 @@ export function renderPsicologoHome(user: any, homeData: any): string {
     const cells = Array.from({ length: 5 }, (__, dia) => {
       const items = cellMap.get(`${dia}-${hora}`) ?? [];
       const buttons = items
-        .map(
-          (c) => `
+        .map((c) => {
+          let calClass = "hh-cal-confirmada";
+          if (c.status === "pendente_aprovacao") calClass = "hh-cal-pendente";
+          else if (c.status === "realizada") calClass = "hh-cal-realizada";
+          else if (c.status === "cancelada" || c.status === "recusada") calClass = "hh-cal-cancelada";
+          const tipoSessao = c.tipo_recorrencia ? String(c.tipo_recorrencia) : "avulso";
+          return `
           <button type="button"
                   hx-get="/partials/psicologo/consultas/${c.id}"
                   hx-target="#modal-box"
                   hx-swap="innerHTML"
-                  class="w-full text-left p-1.5 rounded border border-base-300 bg-base-100 hover:border-primary transition text-xs space-y-1 cursor-pointer">
-            <div class="font-medium text-slate-800 truncate">${escapeHtml(c.paciente_nome ?? "Paciente")}</div>
-            <span class="badge badge-xs ${statusBadgeClass(c.status)}">${escapeHtml(c.status.replace("_", " "))}</span>
-          </button>`
-        )
+                  class="w-full text-left p-1.5 rounded ${calClass} hover:opacity-90 transition text-xs space-y-0.5 cursor-pointer shadow-xs">
+            <div class="font-semibold truncate">${escapeHtml(c.paciente_nome ?? "Paciente")}</div>
+            <div class="text-[10px] opacity-80 capitalize">${escapeHtml(tipoSessao)} &bull; ${escapeHtml(c.status.replace("_", " "))}</div>
+          </button>`;
+        })
         .join("");
       return `<td class="align-top p-1.5 border border-base-200 min-w-[130px] h-16">${buttons}</td>`;
     }).join("");
 
     return `
       <tr>
-        <th scope="row" class="text-xs font-medium text-slate-500 tabular-nums w-16 text-center border border-base-200 bg-base-50">
+        <th scope="row" class="text-xs font-medium text-slate-600 tabular-nums w-16 text-center border border-base-200 bg-base-50">
           ${String(hora).padStart(2, "0")}:00
         </th>
         ${cells}
@@ -94,9 +104,54 @@ export function renderPsicologoHome(user: any, homeData: any): string {
   }).join("");
 
   const pendentesHorario = homeData.solicitacoes_horario_pendentes ?? [];
+  const weekDate = new Date(`${homeData.week_start}T12:00:00Z`);
+  const prevWeekDate = new Date(weekDate);
+  prevWeekDate.setUTCDate(prevWeekDate.getUTCDate() - 7);
+  const nextWeekDate = new Date(weekDate);
+  nextWeekDate.setUTCDate(nextWeekDate.getUTCDate() + 7);
+  const prevWeekStr = prevWeekDate.toISOString().slice(0, 10);
+  const nextWeekStr = nextWeekDate.toISOString().slice(0, 10);
+
+  const evo = integracoes?.evolution ?? { configurada: false, conectada: false, estado: "simulacao" };
+  const meet = integracoes?.google_meet ?? { configurado: false, conectado: false };
 
   const content = `
     <div class="space-y-6">
+      ${
+        banner
+          ? `<div role="alert" class="alert ${banner.type === "error" ? "alert-error" : "alert-success"} text-sm">${escapeHtml(banner.text)}</div>`
+          : ""
+      }
+
+      <!-- Barra de Integrações (Google Meet + Evolution API) -->
+      <section aria-label="Integrações" class="flex flex-wrap items-center justify-between gap-3 bg-base-100 border border-base-300 rounded-lg px-4 py-2.5 text-xs">
+        <div class="flex flex-wrap items-center gap-4">
+          <div class="flex items-center gap-1.5">
+            <span class="font-medium text-slate-600">Google Meet:</span>
+            ${
+              meet.conectado
+                ? `<span class="badge badge-success badge-xs text-white">Conectado (links automáticos)</span>`
+                : `<span class="badge badge-ghost badge-xs">Desconectado (usando fallback)</span>`
+            }
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="font-medium text-slate-600">WhatsApp (Evolution API):</span>
+            ${
+              evo.conectada
+                ? `<span class="badge badge-success badge-xs text-white">Conectada</span>`
+                : evo.configurada
+                ? `<span class="badge badge-warning badge-xs">${escapeHtml(evo.estado)}</span>`
+                : `<span class="badge badge-ghost badge-xs">Modo Simulação</span>`
+            }
+          </div>
+        </div>
+        ${
+          !meet.conectado && meet.configurado
+            ? `<a href="/psicologo/integracoes/google/connect" class="btn btn-outline btn-primary btn-xs">Conectar Google Meet</a>`
+            : ""
+        }
+      </section>
+
       <!-- TOPO: apenas link do Meet, data e hora da próxima reunião -->
       <section aria-label="Próxima reunião">
         <article class="card bg-base-100 border border-base-300 border-l-4 border-l-primary shadow-sm">
@@ -160,11 +215,23 @@ export function renderPsicologoHome(user: any, homeData: any): string {
       <!-- Calendário Semanal -->
       <section aria-labelledby="weekly-cal-heading" class="card bg-base-100 border border-base-300 shadow-sm">
         <div class="card-body p-4 sm:p-6">
-          <header class="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <h1 id="weekly-cal-heading" class="text-lg font-semibold text-slate-900">
-              Agenda Semanal (${escapeHtml(homeData.week_start)})
-            </h1>
-            <span class="text-xs text-slate-500">Clique em uma sessão para gerenciar</span>
+          <header class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h1 id="weekly-cal-heading" class="text-lg font-semibold text-slate-900">
+                Agenda Semanal (${escapeHtml(homeData.week_start)})
+              </h1>
+              <div class="flex flex-wrap gap-2 mt-1 text-[11px] font-medium">
+                <span class="px-2 py-0.5 rounded hh-cal-confirmada">Confirmada</span>
+                <span class="px-2 py-0.5 rounded hh-cal-pendente">Remarcação / Pendente</span>
+                <span class="px-2 py-0.5 rounded hh-cal-realizada">Realizada</span>
+                <span class="px-2 py-0.5 rounded hh-cal-cancelada">Cancelada</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <a href="/painel-psicologo?week_start=${escapeHtml(prevWeekStr)}" class="btn btn-outline btn-xs">&larr; Semana Anterior</a>
+              <a href="/painel-psicologo" class="btn btn-ghost btn-xs">Hoje</a>
+              <a href="/painel-psicologo?week_start=${escapeHtml(nextWeekStr)}" class="btn btn-outline btn-xs">Próxima Semana &rarr;</a>
+            </div>
           </header>
 
           <div class="overflow-x-auto">
@@ -212,9 +279,10 @@ export function renderConsultaModalPartial(detail: any, tz: string): string {
                 hx-on:click="document.getElementById('modal-root').close()">✕</button>
       </header>
 
-      <div class="text-xs text-slate-600 bg-base-200 p-3 rounded space-y-1">
+      <div class="text-xs text-slate-700 bg-base-200 p-3 rounded space-y-1">
+        <p><strong>Horário:</strong> ${escapeHtml(fmt.data)} às ${escapeHtml(fmt.hora)} (${escapeHtml(tz)})</p>
+        <p><strong>Tipo de Sessão:</strong> <span class="capitalize font-medium">${escapeHtml(p.tipo_recorrencia ?? "avulso")}</span></p>
         <p><strong>País / Fuso do Paciente:</strong> ${escapeHtml(p.country)} (${escapeHtml(p.time_zone)})</p>
-        <p><strong>Plano:</strong> ${escapeHtml(p.tipo_recorrencia ?? "avulso")}</p>
         ${
           c.link_reuniao
             ? `<p><strong>Meet:</strong> <a href="${escapeHtml(c.link_reuniao)}" target="_blank" class="link link-primary">${escapeHtml(c.link_reuniao)}</a></p>`
@@ -225,12 +293,37 @@ export function renderConsultaModalPartial(detail: any, tz: string): string {
       ${
         c.status === "pendente_aprovacao"
           ? `
-        <div class="flex gap-2">
-          <form method="post" action="/psicologo/consultas/${c.id}/aprovar">
-            <button type="submit" class="btn btn-success btn-sm text-white">Aprovar Solicitação</button>
+        <div class="space-y-3 border border-purple-300 bg-purple-50/70 p-3 rounded">
+          <p class="text-xs font-semibold text-purple-950">Solicitação Pendente / Remarcação</p>
+          <div class="flex flex-wrap gap-2">
+            <form method="post" action="/psicologo/consultas/${c.id}/aprovar">
+              <button type="submit" class="btn btn-success btn-sm text-white">
+                Aceitar para ${escapeHtml(fmt.data)} às ${escapeHtml(fmt.hora)}
+              </button>
+            </form>
+            <form method="post" action="/psicologo/consultas/${c.id}/recusar">
+              <button type="submit" class="btn btn-outline btn-error btn-sm">Recusar</button>
+            </form>
+          </div>
+          <form method="post" action="/psicologo/consultas/${c.id}/sugerir-horarios" class="space-y-2 border-t border-purple-200 pt-2">
+            <p class="text-xs font-medium text-purple-900">Ou sugerir outros 2 horários (enviados via WhatsApp):</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input name="opcao_1" type="datetime-local" required class="input input-bordered input-xs w-full bg-white" />
+              <input name="opcao_2" type="datetime-local" required class="input input-bordered input-xs w-full bg-white" />
+            </div>
+            <input name="mensagem_extra" type="text" placeholder="Observação opcional (ex: Tenho disponibilidade nesses dois horários)" class="input input-bordered input-xs w-full bg-white" />
+            <button type="submit" class="btn btn-secondary-warm btn-xs">Enviar 2 Sugestões via WhatsApp</button>
           </form>
-          <form method="post" action="/psicologo/consultas/${c.id}/recusar">
-            <button type="submit" class="btn btn-outline btn-error btn-sm">Recusar</button>
+        </div>`
+          : ""
+      }
+
+      ${
+        c.status === "confirmada"
+          ? `
+        <div class="flex gap-2">
+          <form method="post" action="/psicologo/consultas/${c.id}/lembrete">
+            <button type="submit" class="btn btn-outline btn-primary btn-sm">Enviar lembrete no WhatsApp</button>
           </form>
         </div>`
           : ""
@@ -495,12 +588,28 @@ export function renderRelatoriosModal(data: any): string {
   const relListHtml = rels
     .map(
       (item: any) => `
-      <article class="p-3 bg-base-200 rounded border border-base-300 space-y-1">
-        <div class="flex justify-between items-center">
+      <article class="p-3 bg-base-200 rounded border border-base-300 space-y-2">
+        <div class="flex justify-between items-center gap-2">
           <h4 class="font-semibold text-sm text-slate-900">${escapeHtml(item.titulo)}</h4>
-          <span class="text-xs text-slate-500">${escapeHtml(new Date(item.criado_em).toLocaleDateString("pt-BR"))}</span>
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-slate-600">${escapeHtml(new Date(item.criado_em).toLocaleDateString("pt-BR"))}</span>
+            <button type="button" class="btn btn-outline btn-error btn-xs no-print"
+                    onclick="document.getElementById('del-rel-${item.id}').classList.toggle('hidden')">
+              Excluir
+            </button>
+          </div>
         </div>
-        <p class="text-xs text-slate-700 whitespace-pre-wrap">${escapeHtml(item.conteudo)}</p>
+        <p class="text-xs text-slate-800 whitespace-pre-wrap">${escapeHtml(item.conteudo)}</p>
+        <form id="del-rel-${item.id}"
+              hx-post="/partials/psicologo/pacientes/${p.id}/relatorios/${item.id}/excluir"
+              hx-target="#modal-box" hx-swap="innerHTML"
+              class="hidden bg-error/10 border border-error/30 rounded p-2 space-y-2 no-print">
+          <p class="text-xs text-error font-medium">Para confirmar a exclusão permanente do banco de dados, digite <strong>EXCLUIR</strong>:</p>
+          <div class="flex gap-2">
+            <input type="text" name="confirmacao" required pattern="EXCLUIR" placeholder="Digite EXCLUIR" class="input input-bordered input-xs flex-1 bg-white" />
+            <button type="submit" class="btn btn-error btn-xs text-white">Confirmar Exclusão</button>
+          </div>
+        </form>
       </article>`
     )
     .join("");
@@ -539,8 +648,15 @@ export function renderRelatoriosModal(data: any): string {
   `;
 }
 
-export function renderNovoPacientePage(user: any, created?: any, errorMsg?: string): string {
+export function renderNovoPacientePage(
+  user: any,
+  created?: any,
+  errorMsg?: string,
+  successMsg?: string,
+  formValues?: Record<string, string>
+): string {
   const onboarding = created?.onboarding_message ?? "";
+  const v = formValues ?? {};
   const content = `
     <div class="max-w-2xl mx-auto space-y-6">
       <header>
@@ -549,27 +665,44 @@ export function renderNovoPacientePage(user: any, created?: any, errorMsg?: stri
       </header>
 
       ${errorMsg ? `<div role="alert" class="alert alert-error text-sm">${escapeHtml(errorMsg)}</div>` : ""}
+      ${successMsg ? `<div role="alert" class="alert alert-success text-sm">${escapeHtml(successMsg)}</div>` : ""}
 
       ${
         created
           ? `
-        <article class="card bg-base-100 border border-success/50 shadow-sm" data-copied="false">
-          <div class="card-body space-y-3">
-            <h2 class="text-base font-semibold text-success">Paciente cadastrado com sucesso!</h2>
+        <dialog id="modal-paciente-criado" class="modal modal-open">
+          <div class="modal-box max-w-lg space-y-4">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h2 class="text-lg font-semibold text-success">Paciente adicionado com sucesso!</h2>
+                <p class="text-xs text-slate-500">${escapeHtml(created.paciente.full_name)} foi cadastrado(a).</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-circle btn-ghost"
+                      onclick="document.getElementById('modal-paciente-criado').classList.remove('modal-open')">✕</button>
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm bg-base-200 p-3 rounded">
               <div><span class="text-slate-500">Usuário:</span> <strong>${escapeHtml(created.paciente.username)}</strong></div>
               <div><span class="text-slate-500">Senha (12 dígitos):</span> <strong class="font-mono">${escapeHtml(created.generated_password)}</strong></div>
             </div>
-            <label class="label py-0"><span class="label-text text-xs">Mensagem pronta para enviar ao paciente:</span></label>
-            <textarea id="onboarding-msg" readonly rows="5" class="textarea textarea-bordered text-xs w-full">${escapeHtml(onboarding)}</textarea>
-            <div class="flex items-center gap-3">
-              <button type="button" class="btn btn-primary btn-sm"
-                      hx-on:click="navigator.clipboard.writeText(document.getElementById('onboarding-msg').value); data.copied = true">
-                <span :text="data.copied ? 'Mensagem Copiada!' : 'Copiar mensagem de acesso'">Copiar mensagem de acesso</span>
-              </button>
-            </div>
+            <form method="post" action="/psicologo/pacientes/${created.paciente.id}/enviar-boas-vindas" class="space-y-3">
+              <div class="form-control">
+                <label class="label py-0"><span class="label-text text-xs font-medium">Mensagem formatada (editável antes de enviar):</span></label>
+                <textarea id="onboarding-msg" name="mensagem" rows="5" required class="textarea textarea-bordered text-xs w-full">${escapeHtml(onboarding)}</textarea>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button type="button" class="btn btn-ghost btn-sm"
+                        onclick="navigator.clipboard.writeText(document.getElementById('onboarding-msg').value); this.innerText='Copiado!';">
+                  Copiar mensagem
+                </button>
+                <div class="flex gap-2">
+                  <button type="button" class="btn btn-outline btn-sm"
+                          onclick="document.getElementById('modal-paciente-criado').classList.remove('modal-open')">Fechar</button>
+                  <button type="submit" class="btn btn-primary btn-sm">Enviar via WhatsApp</button>
+                </div>
+              </div>
+            </form>
           </div>
-        </article>`
+        </dialog>`
           : ""
       }
 
@@ -579,36 +712,36 @@ export function renderNovoPacientePage(user: any, created?: any, errorMsg?: stri
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div class="form-control">
                 <label class="label py-1"><span class="label-text text-xs font-medium">Nome Completo</span></label>
-                <input name="full_name" type="text" required class="input input-bordered input-sm" />
+                <input name="full_name" type="text" required value="${escapeHtml(v.full_name ?? "")}" class="input input-bordered input-sm" />
               </div>
               <div class="form-control">
                 <label class="label py-1"><span class="label-text text-xs font-medium">Idade</span></label>
-                <input name="age" type="number" min="1" max="120" required class="input input-bordered input-sm" />
+                <input name="age" type="number" min="1" max="120" required value="${escapeHtml(v.age ?? "")}" class="input input-bordered input-sm" />
               </div>
               <div class="form-control">
                 <label class="label py-1"><span class="label-text text-xs font-medium">Telefone (E.164)</span></label>
-                <input name="phone" type="text" required placeholder="+5511999998888" class="input input-bordered input-sm" />
+                <input name="phone" type="text" required placeholder="+5511999998888" value="${escapeHtml(v.phone ?? "")}" class="input input-bordered input-sm" />
               </div>
               <div class="form-control">
                 <label class="label py-1"><span class="label-text text-xs font-medium">País (ISO 2 letras)</span></label>
-                <input name="country" type="text" value="BR" maxlength="2" required class="input input-bordered input-sm uppercase" />
+                <input name="country" type="text" value="${escapeHtml(v.country ?? "BR")}" maxlength="2" required class="input input-bordered input-sm uppercase" />
               </div>
               <div class="form-control">
                 <label class="label py-1"><span class="label-text text-xs font-medium">Fuso Horário IANA</span></label>
-                <input name="time_zone" type="text" value="America/Sao_Paulo" required class="input input-bordered input-sm" />
+                <input name="time_zone" type="text" value="${escapeHtml(v.time_zone ?? "America/Sao_Paulo")}" required class="input input-bordered input-sm" />
               </div>
               <div class="form-control">
                 <label class="label py-1"><span class="label-text text-xs font-medium">Plano</span></label>
                 <select name="tipo_recorrencia" class="select select-bordered select-sm">
-                  <option value="semanal">Semanal</option>
-                  <option value="quinzenal">Quinzenal</option>
-                  <option value="avulso">Avulso</option>
+                  <option value="semanal" ${v.tipo_recorrencia === "semanal" ? "selected" : ""}>Semanal</option>
+                  <option value="quinzenal" ${v.tipo_recorrencia === "quinzenal" ? "selected" : ""}>Quinzenal</option>
+                  <option value="avulso" ${v.tipo_recorrencia === "avulso" ? "selected" : ""}>Avulso</option>
                 </select>
               </div>
               <div class="form-control">
                 <label class="label py-1"><span class="label-text text-xs font-medium">Dia Fixo</span></label>
                 <select name="dia_semana_fixo" class="select select-bordered select-sm">
-                  ${DIAS_SEMANA.map((d, i) => `<option value="${i}">${d}</option>`).join("")}
+                  ${DIAS_SEMANA.map((d, i) => `<option value="${i}" ${String(i) === (v.dia_semana_fixo ?? "0") ? "selected" : ""}>${d}</option>`).join("")}
                 </select>
               </div>
               <div class="form-control">
@@ -616,14 +749,10 @@ export function renderNovoPacientePage(user: any, created?: any, errorMsg?: stri
                 <select name="horario_fixo" class="select select-bordered select-sm">
                   ${Array.from({ length: 10 }, (_, i) => {
                     const h = `${String(i + 8).padStart(2, "0")}:00`;
-                    return `<option value="${h}">${h}</option>`;
+                    return `<option value="${h}" ${h === (v.horario_fixo ?? "09:00") ? "selected" : ""}>${h}</option>`;
                   }).join("")}
                 </select>
               </div>
-            </div>
-            <div class="form-control">
-              <label class="label py-1"><span class="label-text text-xs font-medium">Link Google Meet (opcional)</span></label>
-              <input name="link_meet_padrao" type="url" placeholder="https://meet.google.com/..." class="input input-bordered input-sm" />
             </div>
             <div class="flex justify-end pt-2">
               <button type="submit" class="btn btn-primary btn-sm">Cadastrar e Gerar Senha</button>

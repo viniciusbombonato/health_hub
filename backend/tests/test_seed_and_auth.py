@@ -9,7 +9,7 @@ def test_seed_cria_admin_e_10_pacientes(db_session):
     assert admin.tipo == UserType.Psicologo
 
     pacientes = db_session.query(User).filter(User.tipo == UserType.Paciente).all()
-    assert len(pacientes) == 10
+    assert len(pacientes) == 20
     assert all(p.psicologo_responsavel_id == admin.id for p in pacientes)
     assert db_session.query(Consultas).count() >= 20
 

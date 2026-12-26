@@ -1,6 +1,6 @@
 from enum import Enum as PyEnum
 from typing import Optional
-from sqlalchemy import String, Integer, Boolean, ForeignKey, Enum as SQLEnum
+from sqlalchemy import String, Integer, Boolean, ForeignKey, Text, Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.engine import Base
@@ -44,6 +44,7 @@ class User(Base):
     dia_semana_fixo: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     horario_fixo: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     link_meet_padrao: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    google_refresh_token_cifrado: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     psicologo_responsavel_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("users.id"), nullable=True, index=True

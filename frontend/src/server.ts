@@ -148,8 +148,32 @@ Bun.serve({
       if (path === "/painel-psicologo" && method === "GET") {
         const weekStart = url.searchParams.get("week_start");
         const q = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : "";
-        const home = await apiRequest(`/psicologo/home${q}`, { token });
-        return htmlResponse(renderPsicologoHome(user, home.data));
+        const [home, integracoes] = await Promise.all([
+          apiRequest(`/psicologo/home${q}`, { token }),
+          apiRequest("/psicologo/integracoes/status", { token }),
+        ]);
+        const googleParam = url.searchParams.get("google");
+        const msgParam = url.searchParams.get("msg");
+        const errParam = url.searchParams.get("err");
+        let banner: { type: "success" | "error"; text: string } | undefined;
+        if (googleParam === "conectado") {
+          banner = { type: "success", text: "Google Meet conectado com sucesso!" };
+        } else if (googleParam === "erro") {
+          banner = { type: "error", text: "Não foi possível conectar o Google Meet." };
+        } else if (msgParam) {
+          banner = { type: "success", text: msgParam };
+        } else if (errParam) {
+          banner = { type: "error", text: errParam };
+        }
+        return htmlResponse(renderPsicologoHome(user, home.data, integracoes.data, banner));
+      }
+
+      if (path === "/psicologo/integracoes/google/connect" && method === "GET") {
+        const res = await apiRequest("/psicologo/integracoes/google/connect", { token });
+        if (res.ok && res.data?.auth_url) {
+          return redirect(res.data.auth_url);
+        }
+        return redirect(`/painel-psicologo?err=${encodeURIComponent(res.errorMessage ?? "Erro ao conectar Google.")}`);
       }
 
       if (path === "/painel-psicologo/insights" && method === "GET") {
@@ -163,28 +187,51 @@ Bun.serve({
       }
 
       if (path === "/painel-psicologo/novo-paciente" && method === "GET") {
-        return htmlResponse(renderNovoPacientePage(user));
+        const msg = url.searchParams.get("msg") ?? undefined;
+        const err = url.searchParams.get("err") ?? undefined;
+        return htmlResponse(renderNovoPacientePage(user, undefined, err, msg));
+      }
+
+      const postBoasVindas = path.match(/^\/psicologo\/pacientes\/(\d+)\/enviar-boas-vindas$/);
+      if (postBoasVindas && method === "POST") {
+        const form = await req.formData();
+        const res = await apiRequest(`/psicologo/pacientes/${postBoasVindas[1]}/enviar-boas-vindas`, {
+          method: "POST",
+          token,
+          body: { mensagem: String(form.get("mensagem") ?? "") },
+        });
+        const param = res.ok
+          ? `msg=${encodeURIComponent("Mensagem de boas-vindas enviada via WhatsApp!")}`
+          : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao enviar mensagem via WhatsApp.")}`;
+        return redirect(`/painel-psicologo/novo-paciente?${param}`);
       }
 
       if (path === "/psicologo/pacientes/novo" && method === "POST") {
         const form = await req.formData();
+        const formValues = {
+          full_name: String(form.get("full_name") ?? ""),
+          age: String(form.get("age") ?? "18"),
+          phone: String(form.get("phone") ?? ""),
+          country: String(form.get("country") ?? "BR"),
+          time_zone: String(form.get("time_zone") ?? "America/Sao_Paulo"),
+          tipo_recorrencia: String(form.get("tipo_recorrencia") ?? "semanal"),
+          dia_semana_fixo: String(form.get("dia_semana_fixo") ?? "0"),
+          horario_fixo: String(form.get("horario_fixo") ?? "09:00"),
+        };
         const res = await apiRequest("/psicologo/pacientes", {
           method: "POST",
           token,
           body: {
-            full_name: String(form.get("full_name") ?? ""),
-            age: Number(form.get("age") ?? 18),
-            phone: String(form.get("phone") ?? ""),
-            country: String(form.get("country") ?? "BR"),
-            time_zone: String(form.get("time_zone") ?? "America/Sao_Paulo"),
-            tipo_recorrencia: String(form.get("tipo_recorrencia") ?? "semanal"),
-            dia_semana_fixo: Number(form.get("dia_semana_fixo") ?? 0),
-            horario_fixo: String(form.get("horario_fixo") ?? "09:00"),
-            link_meet_padrao: String(form.get("link_meet_padrao") ?? "") || null,
+            ...formValues,
+            age: Number(formValues.age),
+            dia_semana_fixo: Number(formValues.dia_semana_fixo),
           },
         });
         if (!res.ok) {
-          return htmlResponse(renderNovoPacientePage(user, undefined, res.errorMessage), res.status);
+          return htmlResponse(
+            renderNovoPacientePage(user, undefined, res.errorMessage, undefined, formValues),
+            res.status
+          );
         }
         return htmlResponse(renderNovoPacientePage(user, res.data));
       }
@@ -231,6 +278,20 @@ Bun.serve({
         return htmlResponse(renderRelatoriosModal(rels.data));
       }
 
+      const partialDelRel = path.match(/^\/partials\/psicologo\/pacientes\/(\d+)\/relatorios\/(\d+)\/excluir$/);
+      if (partialDelRel && method === "POST") {
+        const form = await req.formData();
+        const confirmacao = String(form.get("confirmacao") ?? "").trim();
+        if (confirmacao === "EXCLUIR") {
+          await apiRequest(`/psicologo/pacientes/${partialDelRel[1]}/relatorios/${partialDelRel[2]}`, {
+            method: "DELETE",
+            token,
+          });
+        }
+        const rels = await apiRequest(`/psicologo/pacientes/${partialDelRel[1]}/relatorios`, { token });
+        return htmlResponse(renderRelatoriosModal(rels.data));
+      }
+
       // Ações POST do Psicólogo
       const postEditPac = path.match(/^\/psicologo\/pacientes\/(\d+)\/editar$/);
       if (postEditPac && method === "POST") {
@@ -250,7 +311,7 @@ Bun.serve({
         return redirect("/painel-psicologo/pacientes");
       }
 
-      const postConsultaAction = path.match(/^\/psicologo\/consultas\/(\d+)\/(aprovar|recusar|cancelar|reagendar)$/);
+      const postConsultaAction = path.match(/^\/psicologo\/consultas\/(\d+)\/(aprovar|recusar|cancelar|reagendar|lembrete|sugerir-horarios)$/);
       if (postConsultaAction && method === "POST") {
         const [, id, action] = postConsultaAction;
         if (action === "reagendar") {
@@ -261,12 +322,36 @@ Bun.serve({
             token,
             body: { data_hora_inicio: rawDt ? new Date(rawDt).toISOString() : "" },
           });
+        } else if (action === "sugerir-horarios") {
+          const form = await req.formData();
+          const op1 = String(form.get("opcao_1") ?? "");
+          const op2 = String(form.get("opcao_2") ?? "");
+          const extra = String(form.get("mensagem_extra") ?? "").trim() || null;
+          const res = await apiRequest(`/psicologo/consultas/${id}/sugerir-horarios`, {
+            method: "POST",
+            token,
+            body: {
+              opcao_1: op1 ? new Date(op1).toISOString() : "",
+              opcao_2: op2 ? new Date(op2).toISOString() : "",
+              mensagem_extra: extra,
+            },
+          });
+          const param = res.ok
+            ? `msg=${encodeURIComponent("Sugestões de horários enviadas via WhatsApp!")}`
+            : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao enviar sugestões.")}`;
+          return redirect(`/painel-psicologo?${param}`);
         } else if (action === "recusar") {
           await apiRequest(`/psicologo/consultas/${id}/recusar`, {
             method: "POST",
             token,
             body: { justificativa: "Recusado pelo psicólogo." },
           });
+        } else if (action === "lembrete") {
+          const res = await apiRequest(`/psicologo/consultas/${id}/lembrete`, { method: "POST", token });
+          const param = res.ok
+            ? `msg=${encodeURIComponent("Lembrete enviado via WhatsApp!")}`
+            : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao enviar lembrete.")}`;
+          return redirect(`/painel-psicologo?${param}`);
         } else {
           await apiRequest(`/psicologo/consultas/${id}/${action}`, { method: "POST", token });
         }

@@ -3,10 +3,14 @@ import re
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import phonenumbers
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import RedirectResponse
 
+from app.core.config import settings
 from app.core.crypto import cifrar_texto_lgpd, decifrar_texto_lgpd
 from app.core.security import (
+    criar_token_jwt,
+    decodificar_token_jwt,
     gerar_hash_senha,
     gerar_senha_aleatoria_12,
     require_psicologo,
@@ -18,19 +22,41 @@ from app.models.user import UserType
 from app.schemas.domain import (
     ConsultaOut,
     ConsultaReagendarRequest,
+    EnviarBoasVindasRequest,
     PacienteCreateByPsicologo,
     PacienteCreatedResponse,
     PacienteUpdateByPsicologo,
     RecusarRequest,
     RelatorioCreate,
     RelatorioOut,
+    SugerirHorariosRequest,
     UserOut,
 )
 from app.services.agendamento import (
     regenerar_consultas_recorrentes,
+    resolver_link_meet,
     validar_regras_agendamento,
 )
 from app.services.insights import calcular_insights_psicologo
+from app.services.meet import (
+    atualizar_evento_meet,
+    cancelar_evento_meet,
+    criar_evento_meet,
+    gerar_url_autorizacao_google,
+    google_oauth_configurado,
+    trocar_codigo_por_refresh_token,
+)
+from app.services.whatsapp import (
+    enviar_mensagem_whatsapp,
+    notificar_consulta_cancelada,
+    notificar_consulta_confirmada,
+    notificar_consulta_reagendada,
+    notificar_consulta_recusada,
+    notificar_horario_fixo_decisao,
+    notificar_sugestao_horarios,
+    processar_lembrete_consulta,
+    verificar_status_evolution,
+)
 
 router = APIRouter(prefix="/psicologo", tags=["Psicólogo"])
 
@@ -113,6 +139,7 @@ def psicologo_home(
         d = ConsultaOut.model_validate(c).model_dump()
         pac = pacientes_map.get(c.paciente_id)
         d["paciente_nome"] = pac.full_name if pac else None
+        d["tipo_recorrencia"] = pac.tipo_recorrencia.value if pac and pac.tipo_recorrencia else "avulso"
         return d
 
     return {
@@ -159,6 +186,7 @@ def detalhe_consulta(
 def reagendar_consulta_psicologo(
     consulta_id: int,
     payload: ConsultaReagendarRequest,
+    background_tasks: BackgroundTasks,
     current_user: UserDTO = Depends(require_psicologo),
     store: DataStore = Depends(get_store),
 ):
@@ -181,36 +209,80 @@ def reagendar_consulta_psicologo(
             "status": Status.CONFIRMADA,
         },
     )
+    paciente = store.get_user_by_id(c.paciente_id)
+    if paciente and atualizada:
+        if atualizada.google_event_id:
+            novo_link = atualizar_evento_meet(atualizada, paciente, current_user)
+            if novo_link:
+                atualizada = store.update_consulta(atualizada.id, {"link_reuniao": novo_link}) or atualizada
+        else:
+            meet_link, event_id = criar_evento_meet(
+                atualizada,
+                paciente,
+                current_user,
+                fallback_link=atualizada.link_reuniao or resolver_link_meet(paciente),
+            )
+            if event_id or meet_link != atualizada.link_reuniao:
+                atualizada = (
+                    store.update_consulta(
+                        atualizada.id, {"link_reuniao": meet_link, "google_event_id": event_id}
+                    )
+                    or atualizada
+                )
+        background_tasks.add_task(notificar_consulta_reagendada, atualizada, paciente, current_user)
     return ConsultaOut.model_validate(atualizada)
 
 
 @router.post("/consultas/{consulta_id}/cancelar", response_model=ConsultaOut)
 def cancelar_consulta_psicologo(
     consulta_id: int,
+    background_tasks: BackgroundTasks,
     current_user: UserDTO = Depends(require_psicologo),
     store: DataStore = Depends(get_store),
 ):
     c = store.get_consulta_by_id(consulta_id)
     if not c or c.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
+    cancelar_evento_meet(c, current_user)
     atualizada = store.update_consulta(c.id, {"status": Status.CANCELADA})
+    paciente = store.get_user_by_id(c.paciente_id)
+    if paciente and atualizada:
+        background_tasks.add_task(
+            notificar_consulta_cancelada, atualizada, paciente, current_user.full_name
+        )
     return ConsultaOut.model_validate(atualizada)
 
 
 @router.post("/consultas/{consulta_id}/aprovar", response_model=ConsultaOut)
 def aprovar_consulta(
     consulta_id: int,
+    background_tasks: BackgroundTasks,
     current_user: UserDTO = Depends(require_psicologo),
     store: DataStore = Depends(get_store),
 ):
     c = store.get_consulta_by_id(consulta_id)
     if not c or c.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
-    atualizada = store.update_consulta(c.id, {"status": Status.CONFIRMADA})
+
+    paciente = store.get_user_by_id(c.paciente_id)
+    updates: dict = {"status": Status.CONFIRMADA}
+    if paciente and not c.google_event_id:
+        meet_link, event_id = criar_evento_meet(
+            c, paciente, current_user, fallback_link=c.link_reuniao or resolver_link_meet(paciente)
+        )
+        updates["link_reuniao"] = meet_link
+        if event_id:
+            updates["google_event_id"] = event_id
+
+    atualizada = store.update_consulta(c.id, updates)
     if c.reagendamento_de_id:
         original = store.get_consulta_by_id(c.reagendamento_de_id)
         if original:
+            cancelar_evento_meet(original, current_user)
             store.update_consulta(original.id, {"status": Status.CANCELADA})
+
+    if paciente and atualizada:
+        background_tasks.add_task(notificar_consulta_confirmada, atualizada, paciente, current_user)
     return ConsultaOut.model_validate(atualizada)
 
 
@@ -218,16 +290,80 @@ def aprovar_consulta(
 def recusar_consulta(
     consulta_id: int,
     payload: RecusarRequest,
+    background_tasks: BackgroundTasks,
     current_user: UserDTO = Depends(require_psicologo),
     store: DataStore = Depends(get_store),
 ):
     c = store.get_consulta_by_id(consulta_id)
     if not c or c.psicologa_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
+    cancelar_evento_meet(c, current_user)
     atualizada = store.update_consulta(
         c.id, {"status": Status.RECUSADA, "justificativa_recusa": payload.justificativa}
     )
+    paciente = store.get_user_by_id(c.paciente_id)
+    if paciente and atualizada:
+        background_tasks.add_task(
+            notificar_consulta_recusada, atualizada, paciente, current_user, payload.justificativa
+        )
     return ConsultaOut.model_validate(atualizada)
+
+
+@router.post("/consultas/{consulta_id}/lembrete")
+def enviar_lembrete_manual(
+    consulta_id: int,
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    c = store.get_consulta_by_id(consulta_id)
+    if not c or c.psicologa_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
+    paciente = store.get_user_by_id(c.paciente_id)
+    if not paciente:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
+    enviado = processar_lembrete_consulta(c, paciente, current_user)
+    if not enviado:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Falha ao enviar lembrete pela Evolution API.",
+        )
+    store.update_consulta(c.id, {"lembrete_enviado": True})
+    return {"status": "enviado", "consulta_id": c.id}
+
+
+@router.post("/consultas/{consulta_id}/sugerir-horarios")
+def sugerir_horarios_consulta(
+    consulta_id: int,
+    payload: SugerirHorariosRequest,
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    c = store.get_consulta_by_id(consulta_id)
+    if not c or c.psicologa_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
+    paciente = store.get_user_by_id(c.paciente_id)
+    if not paciente:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
+
+    op1 = payload.opcao_1.replace(tzinfo=timezone.utc) if payload.opcao_1.tzinfo is None else payload.opcao_1.astimezone(timezone.utc)
+    op2 = payload.opcao_2.replace(tzinfo=timezone.utc) if payload.opcao_2.tzinfo is None else payload.opcao_2.astimezone(timezone.utc)
+
+    enviado = notificar_sugestao_horarios(
+        paciente, current_user, op1, op2, payload.mensagem_extra
+    )
+    if not enviado:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Falha ao enviar sugestão de horários pela Evolution API.",
+        )
+    store.update_consulta(
+        c.id,
+        {
+            "status": Status.RECUSADA,
+            "justificativa_recusa": "Novos horários sugeridos via WhatsApp.",
+        },
+    )
+    return {"status": "sugestoes_enviadas", "consulta_id": c.id}
 
 
 @router.get("/insights")
@@ -349,9 +485,79 @@ def editar_paciente(
     return UserOut.model_validate(atualizado)
 
 
+@router.post("/pacientes/{paciente_id}/enviar-boas-vindas")
+def enviar_boas_vindas_paciente(
+    paciente_id: int,
+    payload: EnviarBoasVindasRequest,
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    paciente = store.get_user_by_id(paciente_id)
+    if (
+        not paciente
+        or paciente.tipo != UserType.Paciente
+        or paciente.psicologo_responsavel_id != current_user.id
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
+    enviado = enviar_mensagem_whatsapp(paciente.phone, payload.mensagem)
+    if not enviado:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Falha ao enviar mensagem de boas-vindas via Evolution API.",
+        )
+    return {"status": "enviada", "paciente_id": paciente.id}
+
+
+@router.get("/integracoes/status")
+def status_integracoes(current_user: UserDTO = Depends(require_psicologo)):
+    return {
+        "evolution": verificar_status_evolution(),
+        "google_meet": {
+            "configurado": google_oauth_configurado(),
+            "conectado": bool(current_user.google_refresh_token_cifrado),
+        },
+    }
+
+
+@router.get("/integracoes/google/connect")
+def conectar_google_meet(current_user: UserDTO = Depends(require_psicologo)):
+    if not google_oauth_configurado():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Credenciais OAuth2 do Google (GOOGLE_CLIENT_ID / SECRET / REDIRECT_URI) não configuradas.",
+        )
+    state = criar_token_jwt(
+        {"sub": str(current_user.id), "purpose": "google_oauth"},
+        expires_delta=timedelta(minutes=15),
+    )
+    return {"auth_url": gerar_url_autorizacao_google(state)}
+
+
+@router.get("/integracoes/google/callback")
+def callback_google_meet(
+    code: str = Query(...),
+    state: str = Query(...),
+    store: DataStore = Depends(get_store),
+):
+    try:
+        payload = decodificar_token_jwt(state)
+        if payload.get("purpose") != "google_oauth":
+            raise ValueError("State inválido")
+        psicologo_id = int(payload["sub"])
+        refresh_token = trocar_codigo_por_refresh_token(code)
+        store.update_user(
+            psicologo_id,
+            {"google_refresh_token_cifrado": cifrar_texto_lgpd(refresh_token)},
+        )
+        return RedirectResponse(f"{settings.FRONTEND_URL.rstrip('/')}/painel-psicologo?google=conectado")
+    except Exception:
+        return RedirectResponse(f"{settings.FRONTEND_URL.rstrip('/')}/painel-psicologo?google=erro")
+
+
 @router.post("/horario-fixo/{solicitacao_id}/aprovar")
 def aprovar_horario_fixo(
     solicitacao_id: int,
+    background_tasks: BackgroundTasks,
     current_user: UserDTO = Depends(require_psicologo),
     store: DataStore = Depends(get_store),
 ):
@@ -377,6 +583,9 @@ def aprovar_horario_fixo(
     )
 
     criadas = regenerar_consultas_recorrentes(store, paciente, current_user, semanas_horizonte=4)  # type: ignore
+    background_tasks.add_task(
+        notificar_horario_fixo_decisao, paciente, current_user, True, None
+    )
     return {"status": "aprovada", "consultas_geradas": len(criadas)}
 
 
@@ -384,6 +593,7 @@ def aprovar_horario_fixo(
 def recusar_horario_fixo(
     solicitacao_id: int,
     payload: RecusarRequest,
+    background_tasks: BackgroundTasks,
     current_user: UserDTO = Depends(require_psicologo),
     store: DataStore = Depends(get_store),
 ):
@@ -398,6 +608,15 @@ def recusar_horario_fixo(
             "decidido_em": datetime.now(timezone.utc),
         },
     )
+    paciente = store.get_user_by_id(sol.paciente_id)
+    if paciente:
+        background_tasks.add_task(
+            notificar_horario_fixo_decisao,
+            paciente,
+            current_user,
+            False,
+            payload.justificativa,
+        )
     return {"status": "recusada"}
 
 
@@ -477,3 +696,26 @@ def criar_relatorio_paciente(
         criado_em=relatorio.criado_em,
         atualizado_em=relatorio.atualizado_em,
     )
+
+
+@router.delete("/pacientes/{paciente_id}/relatorios/{relatorio_id}")
+def excluir_relatorio_paciente(
+    paciente_id: int,
+    relatorio_id: int,
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    paciente = store.get_user_by_id(paciente_id)
+    if (
+        not paciente
+        or paciente.tipo != UserType.Paciente
+        or paciente.psicologo_responsavel_id != current_user.id
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
+
+    rels = store.list_relatorios(paciente.id, psicologa_id=current_user.id)
+    if not any(r.id == relatorio_id for r in rels):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relatório não encontrado.")
+
+    store.delete_relatorio(relatorio_id)
+    return {"status": "excluido", "relatorio_id": relatorio_id}

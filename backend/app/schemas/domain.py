@@ -49,6 +49,7 @@ class ConsultaOut(BaseModel):
     data_hora_fim: datetime
     status: Status
     link_reuniao: Optional[str] = None
+    google_event_id: Optional[str] = None
     lembrete_enviado: bool = False
     justificativa_recusa: Optional[str] = None
     reagendamento_de_id: Optional[int] = None
@@ -117,6 +118,16 @@ class PacienteUpdateByPsicologo(BaseModel):
     dia_semana_fixo: Optional[int] = Field(default=None, ge=0, le=4)
     horario_fixo: Optional[str] = Field(default=None, pattern=r"^\d{2}:00$")
     link_meet_padrao: Optional[str] = Field(default=None, max_length=500)
+
+
+class EnviarBoasVindasRequest(BaseModel):
+    mensagem: str = Field(..., min_length=1, max_length=2000)
+
+
+class SugerirHorariosRequest(BaseModel):
+    opcao_1: datetime
+    opcao_2: datetime
+    mensagem_extra: Optional[str] = Field(default=None, max_length=500)
 
 
 class RelatorioCreate(BaseModel):

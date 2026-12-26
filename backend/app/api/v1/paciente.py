@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
 from app.core.security import require_paciente
 from app.db.store import ConsultaDTO, DataStore, UserDTO, get_store
@@ -16,6 +16,11 @@ from app.services.agendamento import (
     resolver_link_meet,
     scheduling_lock,
     validar_regras_agendamento,
+)
+from app.services.meet import cancelar_evento_meet
+from app.services.whatsapp import (
+    notificar_consulta_cancelada,
+    notificar_psicologa_solicitacao,
 )
 
 router = APIRouter(prefix="/paciente", tags=["Paciente"])
@@ -82,6 +87,7 @@ def paciente_dashboard(
 def solicitar_reagendamento_sessao(
     consulta_id: int,
     payload: ConsultaReagendarRequest,
+    background_tasks: BackgroundTasks,
     current_user: UserDTO = Depends(require_paciente),
     store: DataStore = Depends(get_store),
 ):
@@ -118,12 +124,19 @@ def solicitar_reagendamento_sessao(
                 "reagendamento_de_id": consulta.id,
             }
         )
+    background_tasks.add_task(
+        notificar_psicologa_solicitacao,
+        psicologa,
+        current_user,
+        "Solicitação de reagendamento de sessão",
+    )
     return ConsultaOut.model_validate(nova_proposta)
 
 
 @router.post("/consultas/{consulta_id}/cancelar", response_model=ConsultaOut)
 def cancelar_sessao_paciente(
     consulta_id: int,
+    background_tasks: BackgroundTasks,
     current_user: UserDTO = Depends(require_paciente),
     store: DataStore = Depends(get_store),
 ):
@@ -135,13 +148,24 @@ def cancelar_sessao_paciente(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Não é possível cancelar uma consulta já realizada.",
         )
+    psicologa = store.get_user_by_id(consulta.psicologa_id)
+    if psicologa and consulta.google_event_id:
+        cancelar_evento_meet(consulta, psicologa)
     atualizada = store.update_consulta(consulta.id, {"status": Status.CANCELADA})
+    if psicologa:
+        background_tasks.add_task(
+            notificar_consulta_cancelada,
+            atualizada,
+            psicologa,
+            current_user.full_name,
+        )
     return ConsultaOut.model_validate(atualizada)
 
 
 @router.post("/horario-fixo/solicitar", response_model=SolicitacaoHorarioFixoOut)
 def solicitar_alteracao_horario_fixo(
     payload: SolicitacaoHorarioFixoCreate,
+    background_tasks: BackgroundTasks,
     current_user: UserDTO = Depends(require_paciente),
     store: DataStore = Depends(get_store),
 ):
@@ -174,4 +198,12 @@ def solicitar_alteracao_horario_fixo(
             "status": StatusSolicitacao.PENDENTE,
         }
     )
+    psicologa = store.get_user_by_id(current_user.psicologo_responsavel_id)
+    if psicologa:
+        background_tasks.add_task(
+            notificar_psicologa_solicitacao,
+            psicologa,
+            current_user,
+            f"Alteração de horário fixo ({payload.novo_tipo_recorrencia.value} às {payload.novo_horario})",
+        )
     return SolicitacaoHorarioFixoOut.model_validate(sol)

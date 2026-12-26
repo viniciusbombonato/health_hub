@@ -17,7 +17,7 @@ def test_insights_multiplos_paises(client):
     ins = client.get("/api/v1/psicologo/insights", headers=psi_headers)
     assert ins.status_code == 200
     data = ins.json()
-    assert data["pacientes_ativos"] == 10
+    assert data["pacientes_ativos"] == 20
     assert data["total_paises_atendidos"] >= 7
 
 
@@ -112,7 +112,7 @@ def test_nocodebackend_store_e2e_seed_e_rotas():
             psi_headers = auth_headers(c, "admin", "senhasecreta123")
             ins = c.get("/api/v1/psicologo/insights", headers=psi_headers)
             assert ins.status_code == 200
-            assert ins.json()["pacientes_ativos"] == 10
+            assert ins.json()["pacientes_ativos"] == 20
 
             home = c.get("/api/v1/psicologo/home", headers=psi_headers)
             assert home.status_code == 200

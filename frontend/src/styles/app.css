@@ -6,15 +6,20 @@
 @layer base {
   body {
     font-family: "Inter", system-ui, -apple-system, sans-serif;
-    background-color: #f8fafc;
+    background-color: #f4f7f6;
     color: #0f172a;
   }
 }
 
-/* Tokens clínicos minimalistas */
+/* Paleta Health Hub: #0F766E #75310F #CA815E #9AF5ED */
 :root {
   --color-primary: #0f766e;
   --color-primary-content: #ffffff;
+  --color-secondary: #75310f;
+  --color-secondary-content: #ffffff;
+  --color-accent: #ca815e;
+  --color-accent-content: #ffffff;
+  --hh-mint: #9af5ed;
 }
 
 @media print {

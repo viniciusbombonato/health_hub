@@ -53,6 +53,7 @@ class UserDTO:
     horario_fixo: Optional[str] = None
     link_meet_padrao: Optional[str] = None
     psicologo_responsavel_id: Optional[int] = None
+    google_refresh_token_cifrado: Optional[str] = None
 
 
 @dataclass
@@ -64,6 +65,7 @@ class ConsultaDTO:
     data_hora_fim: datetime
     status: Status
     link_reuniao: Optional[str] = None
+    google_event_id: Optional[str] = None
     lembrete_enviado: bool = False
     justificativa_recusa: Optional[str] = None
     reagendamento_de_id: Optional[int] = None
@@ -130,6 +132,7 @@ class DataStore(Protocol):
         self, paciente_id: int, psicologa_id: Optional[int] = None
     ) -> list[RelatorioDTO]: ...
     def create_relatorio(self, data: dict) -> RelatorioDTO: ...
+    def delete_relatorio(self, relatorio_id: int) -> bool: ...
 
 
 class SqlAlchemyStore:
@@ -154,6 +157,7 @@ class SqlAlchemyStore:
             horario_fixo=u.horario_fixo,
             link_meet_padrao=u.link_meet_padrao,
             psicologo_responsavel_id=u.psicologo_responsavel_id,
+            google_refresh_token_cifrado=u.google_refresh_token_cifrado,
         )
 
     @staticmethod
@@ -166,6 +170,7 @@ class SqlAlchemyStore:
             data_hora_fim=c.data_hora_fim,
             status=c.status,
             link_reuniao=c.link_reuniao,
+            google_event_id=c.google_event_id,
             lembrete_enviado=c.lembrete_enviado,
             justificativa_recusa=c.justificativa_recusa,
             reagendamento_de_id=c.reagendamento_de_id,
@@ -335,6 +340,14 @@ class SqlAlchemyStore:
         self.db.refresh(r)
         return self._to_rel(r)
 
+    def delete_relatorio(self, relatorio_id: int) -> bool:
+        r = self.db.query(RelatorioPaciente).filter(RelatorioPaciente.id == relatorio_id).first()
+        if not r:
+            return False
+        self.db.delete(r)
+        self.db.commit()
+        return True
+
 
 class NoCodeBackendStore:
     """Implementação do DataStore via REST Data API do NoCodeBackend."""
@@ -365,6 +378,7 @@ class NoCodeBackendStore:
                 if r.get("psicologo_responsavel_id") is not None
                 else None
             ),
+            google_refresh_token_cifrado=r.get("google_refresh_token_cifrado"),
         )
 
     @staticmethod
@@ -377,6 +391,7 @@ class NoCodeBackendStore:
             data_hora_fim=_parse_dt(r["data_hora_fim"]),  # type: ignore
             status=Status(r["status"]),
             link_reuniao=r.get("link_reuniao"),
+            google_event_id=r.get("google_event_id"),
             lembrete_enviado=bool(int(r.get("lembrete_enviado", 0))),
             justificativa_recusa=r.get("justificativa_recusa"),
             reagendamento_de_id=(
@@ -541,6 +556,10 @@ class NoCodeBackendStore:
         new_id = int(resp.get("id") or resp.get("insertId") or resp.get("data", {}).get("id"))
         rels = self.list_relatorios(int(data["paciente_id"]))
         return next(r for r in rels if r.id == new_id)
+
+    def delete_relatorio(self, relatorio_id: int) -> bool:
+        self.repo.delete_record("relatorios_paciente", relatorio_id)
+        return True
 
 
 def create_store() -> tuple[DataStore, Optional[Session]]:

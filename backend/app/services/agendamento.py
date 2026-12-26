@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.db.store import ConsultaDTO, DataStore, UserDTO
 from app.models.consulta import Status
 from app.models.user import RecorrenciaTipo
+from app.services.meet import cancelar_evento_meet, criar_evento_meet
 
 DURACAO_CONSULTA_MINUTOS = 50
 HORA_INICIO_ATENDIMENTO = 8
@@ -139,6 +140,7 @@ def regenerar_consultas_recorrentes(
         if c.status == Status.CONFIRMADA and c.data_hora_inicio > agora_utc
     ]
     for c in futuras:
+        cancelar_evento_meet(c, psicologa)
         store.update_consulta(
             c.id,
             {
@@ -182,6 +184,16 @@ def regenerar_consultas_recorrentes(
                     "link_reuniao": resolver_link_meet(paciente),
                 }
             )
+            meet_link, event_id = criar_evento_meet(
+                nova, paciente, psicologa, fallback_link=nova.link_reuniao
+            )
+            if event_id or meet_link != nova.link_reuniao:
+                nova = (
+                    store.update_consulta(
+                        nova.id, {"link_reuniao": meet_link, "google_event_id": event_id}
+                    )
+                    or nova
+                )
             criadas.append(nova)
             existentes.append(nova)
 
