@@ -74,3 +74,12 @@ class NoCodeBackendRepository:
         )
         resp.raise_for_status()
         return resp.json()
+
+    def delete_record(self, table: str, record_id: int) -> dict:
+        resp = self._client.delete(
+            f"{self.base_url}/delete/{table}/{record_id}",
+            params={"Instance": self.instance},
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+        return resp.json() if resp.content else {}

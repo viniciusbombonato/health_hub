@@ -349,6 +349,33 @@ class SqlAlchemyStore:
         return True
 
 
+def _opt_str(val) -> Optional[str]:
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s or s.upper() == "NULL":
+        return None
+    return s
+
+
+def _opt_int(val) -> Optional[int]:
+    s = _opt_str(val)
+    if s is None:
+        return None
+    return int(s)
+
+
+def _bool_val(val, default: bool = False) -> bool:
+    s = _opt_str(val)
+    if s is None:
+        return default
+    if s.lower() in ("true", "sim", "yes"):
+        return True
+    if s.lower() in ("false", "nao", "não", "no"):
+        return False
+    return bool(int(s))
+
+
 class NoCodeBackendStore:
     """Implementação do DataStore via REST Data API do NoCodeBackend."""
 
@@ -357,28 +384,24 @@ class NoCodeBackendStore:
 
     @staticmethod
     def _row_to_user(r: dict) -> UserDTO:
-        rec_raw = r.get("tipo_recorrencia")
+        rec_raw = _opt_str(r.get("tipo_recorrencia"))
         return UserDTO(
             id=int(r["id"]),
-            tipo=UserType(r["tipo"]),
-            full_name=r["full_name"],
-            username=r["username"],
-            password_hash=r["password_hash"],
-            age=int(r["age"]),
-            country=r["country"],
-            time_zone=r.get("time_zone") or "America/Sao_Paulo",
-            phone=r["phone"],
-            ativo=bool(int(r.get("ativo", 1))),
+            tipo=UserType(str(r["tipo"]).strip().lower()),
+            full_name=r.get("full_name") or "",
+            username=r.get("username") or "",
+            password_hash=r.get("password_hash") or "",
+            age=_opt_int(r.get("age")) or 0,
+            country=r.get("country") or "BR",
+            time_zone=_opt_str(r.get("time_zone")) or "America/Sao_Paulo",
+            phone=r.get("phone") or "",
+            ativo=_bool_val(r.get("ativo"), default=True),
             tipo_recorrencia=RecorrenciaTipo(rec_raw) if rec_raw else None,
-            dia_semana_fixo=int(r["dia_semana_fixo"]) if r.get("dia_semana_fixo") is not None else None,
-            horario_fixo=r.get("horario_fixo"),
-            link_meet_padrao=r.get("link_meet_padrao"),
-            psicologo_responsavel_id=(
-                int(r["psicologo_responsavel_id"])
-                if r.get("psicologo_responsavel_id") is not None
-                else None
-            ),
-            google_refresh_token_cifrado=r.get("google_refresh_token_cifrado"),
+            dia_semana_fixo=_opt_int(r.get("dia_semana_fixo")),
+            horario_fixo=_opt_str(r.get("horario_fixo")),
+            link_meet_padrao=_opt_str(r.get("link_meet_padrao")),
+            psicologo_responsavel_id=_opt_int(r.get("psicologo_responsavel_id")),
+            google_refresh_token_cifrado=_opt_str(r.get("google_refresh_token_cifrado")),
         )
 
     @staticmethod
@@ -389,14 +412,12 @@ class NoCodeBackendStore:
             paciente_id=int(r["paciente_id"]),
             data_hora_inicio=_parse_dt(r["data_hora_inicio"]),  # type: ignore
             data_hora_fim=_parse_dt(r["data_hora_fim"]),  # type: ignore
-            status=Status(r["status"]),
-            link_reuniao=r.get("link_reuniao"),
-            google_event_id=r.get("google_event_id"),
-            lembrete_enviado=bool(int(r.get("lembrete_enviado", 0))),
-            justificativa_recusa=r.get("justificativa_recusa"),
-            reagendamento_de_id=(
-                int(r["reagendamento_de_id"]) if r.get("reagendamento_de_id") is not None else None
-            ),
+            status=Status(str(r["status"]).strip().lower()),
+            link_reuniao=_opt_str(r.get("link_reuniao")),
+            google_event_id=_opt_str(r.get("google_event_id")),
+            lembrete_enviado=_bool_val(r.get("lembrete_enviado"), default=False),
+            justificativa_recusa=_opt_str(r.get("justificativa_recusa")),
+            reagendamento_de_id=_opt_int(r.get("reagendamento_de_id")),
         )
 
     @staticmethod
@@ -405,11 +426,11 @@ class NoCodeBackendStore:
             id=int(r["id"]),
             paciente_id=int(r["paciente_id"]),
             psicologa_id=int(r["psicologa_id"]),
-            novo_tipo_recorrencia=RecorrenciaTipo(r["novo_tipo_recorrencia"]),
+            novo_tipo_recorrencia=RecorrenciaTipo(str(r["novo_tipo_recorrencia"]).strip().lower()),
             novo_dia_semana=int(r["novo_dia_semana"]),
             novo_horario=r["novo_horario"],
-            status=StatusSolicitacao(r["status"]),
-            justificativa=r.get("justificativa"),
+            status=StatusSolicitacao(str(r["status"]).strip().lower()),
+            justificativa=_opt_str(r.get("justificativa")),
             criado_em=_parse_dt(r["criado_em"]),  # type: ignore
             decidido_em=_parse_dt(r.get("decidido_em")),
         )
@@ -420,7 +441,7 @@ class NoCodeBackendStore:
             id=int(r["id"]),
             paciente_id=int(r["paciente_id"]),
             psicologa_id=int(r["psicologa_id"]),
-            consulta_id=int(r["consulta_id"]) if r.get("consulta_id") is not None else None,
+            consulta_id=_opt_int(r.get("consulta_id")),
             titulo=r["titulo"],
             conteudo_criptografado=r["conteudo_criptografado"],
             criado_em=_parse_dt(r["criado_em"]),  # type: ignore

@@ -38,7 +38,7 @@ async def lifespan(app: FastAPI):
     try:
         seed_initial_data(store)
     except Exception as exc:
-        logger.warning("Seed inicial ignorado/adiado no startup: %s", type(exc).__name__)
+        logger.warning("Seed inicial ignorado/adiado no startup: %s: %s", type(exc).__name__, exc)
     finally:
         if db is not None:
             db.close()
@@ -71,10 +71,22 @@ app.include_router(api_router)
 def health_check():
     store, db = create_store()
     try:
-        admin_ok = store.get_user_by_username("admin") is not None
-        return {"status": "ok", "persistence": settings.PERSISTENCE_BACKEND, "db_connected": True, "seeded": admin_ok}
+        admin = store.get_user_by_username("admin")
+        pacientes_count = len(store.list_pacientes_by_psicologo(admin.id)) if admin else 0
+        return {
+            "status": "ok",
+            "persistence": settings.PERSISTENCE_BACKEND,
+            "db_connected": True,
+            "seeded": admin is not None,
+            "pacientes_count": pacientes_count,
+        }
     except Exception as exc:
-        return {"status": "degraded", "persistence": settings.PERSISTENCE_BACKEND, "db_connected": False, "error": type(exc).__name__}
+        return {
+            "status": "degraded",
+            "persistence": settings.PERSISTENCE_BACKEND,
+            "db_connected": False,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
     finally:
         if db is not None:
             db.close()

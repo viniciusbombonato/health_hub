@@ -40,16 +40,14 @@ _RELATORIOS_FICTICIOS = [
 
 
 def seed_initial_data(store: DataStore) -> None:
-    """Cria psicólogo admin e 20 pacientes com histórico, agenda semanal, pendências, cancelamentos e relatórios LGPD."""
+    """Cria/atualiza psicólogo admin e 20 pacientes com histórico, agenda semanal, pendências, cancelamentos e relatórios LGPD."""
     existing_admin = store.get_user_by_username("admin")
     if existing_admin:
-        if not existing_admin.password_hash.startswith("$2"):
+        if not (existing_admin.password_hash or "").startswith("$2"):
             existing_admin = store.update_user(
                 existing_admin.id,
                 {"password_hash": gerar_hash_senha("senhasecreta123")},
             ) or existing_admin
-        if store.list_pacientes_by_psicologo(existing_admin.id):
-            return
         admin = existing_admin
     else:
         admin = store.create_user(
@@ -74,6 +72,18 @@ def seed_initial_data(store: DataStore) -> None:
     pacientes: list[UserDTO] = []
 
     for idx, (nome, uname, idade, pais, fuso, tel, rec, dia_sem, hora_str) in enumerate(_PACIENTES_SEED, start=1):
+        existing_pac = store.get_user_by_username(uname)
+        if existing_pac:
+            updates: dict = {}
+            if not (existing_pac.password_hash or "").startswith("$2"):
+                updates["password_hash"] = senha_padrao_paciente
+            if existing_pac.psicologo_responsavel_id is None:
+                updates["psicologo_responsavel_id"] = admin.id
+            if updates:
+                existing_pac = store.update_user(existing_pac.id, updates) or existing_pac
+            pacientes.append(existing_pac)
+            continue
+
         p = store.create_user(
             {
                 "tipo": UserType.Paciente,
@@ -96,6 +106,9 @@ def seed_initial_data(store: DataStore) -> None:
 
     agora_utc = datetime.now(timezone.utc)
     for idx, p in enumerate(pacientes):
+        if store.list_consultas(paciente_id=p.id):
+            continue
+
         hora_int = int((p.horario_fixo or "09:00").split(":")[0])
         dia_sem = p.dia_semana_fixo or 0
 
@@ -200,14 +213,31 @@ def seed_initial_data(store: DataStore) -> None:
                     }
                 )
 
-    store.create_solicitacao(
-        {
-            "paciente_id": pacientes[0].id,
-            "psicologa_id": admin.id,
-            "novo_tipo_recorrencia": RecorrenciaTipo.SEMANAL,
-            "novo_dia_semana": 2,
-            "novo_horario": "16:00",
-            "status": StatusSolicitacao.PENDENTE,
-            "justificativa": "Mudança de turno no trabalho.",
-        }
-    )
+    if pacientes and not store.list_solicitacoes(paciente_id=pacientes[0].id):
+        store.create_solicitacao(
+            {
+                "paciente_id": pacientes[0].id,
+                "psicologa_id": admin.id,
+                "novo_tipo_recorrencia": RecorrenciaTipo.SEMANAL,
+                "novo_dia_semana": 2,
+                "novo_horario": "16:00",
+                "status": StatusSolicitacao.PENDENTE,
+                "justificativa": "Mudança de turno no trabalho.",
+            }
+        )
+
+
+if __name__ == "__main__":
+    from app.core.config import settings
+    from app.db.engine import Base, engine
+    from app.db.store import create_store
+
+    if settings.PERSISTENCE_BACKEND.lower() != "nocodebackend":
+        Base.metadata.create_all(bind=engine)
+    _store, _db = create_store()
+    try:
+        seed_initial_data(_store)
+        print("Seed concluído com sucesso.")
+    finally:
+        if _db is not None:
+            _db.close()

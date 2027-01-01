@@ -36,11 +36,13 @@ def gerar_hash_senha(senha: str) -> str:
     return bcrypt.hashpw(senha.encode("utf-8"), salt).decode("utf-8")
 
 
-def verificar_senha(senha_pura: str, senha_hash: str) -> bool:
+def verificar_senha(senha_pura: str, senha_hash: Optional[str]) -> bool:
     """Verifica senha em texto puro contra hash bcrypt."""
+    if not senha_pura or not senha_hash:
+        return False
     try:
         return bcrypt.checkpw(senha_pura.encode("utf-8"), senha_hash.encode("utf-8"))
-    except ValueError:
+    except (ValueError, TypeError):
         return False
 
 
