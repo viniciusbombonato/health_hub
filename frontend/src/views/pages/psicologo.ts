@@ -181,17 +181,39 @@ export function renderPsicologoHome(
           const tipoSessao = c.tipo_recorrencia ? String(c.tipo_recorrencia) : "avulso";
           if (c.is_projetada) {
             const f = fmtLocal(c.data_hora_inicio, tz);
+            const previewMsg = c.mensagem_confirmacao_preview ?? "";
             return `
-            <button type="button"
-                    data-pac="${escapeAttr(c.paciente_nome ?? "Paciente")}"
-                    data-data="${escapeAttr(f.data)}"
-                    data-hora="${escapeAttr(f.hora)}"
-                    data-tipo="${escapeAttr(tipoSessao)}"
-                    onclick="abrirModalProjetada(this)"
-                    class="w-full text-left p-1.5 rounded hh-cal-projetada hover:opacity-90 transition text-xs space-y-0.5 cursor-pointer shadow-xs">
-              <div class="font-semibold truncate">${escapeHtml(c.paciente_nome ?? "Paciente")}</div>
-              <div class="text-[10px] opacity-85 capitalize">${escapeHtml(tipoSessao)} &bull; prevista (fixo)</div>
-            </button>`;
+            <div class="w-full p-1.5 rounded hh-cal-projetada text-xs space-y-1 shadow-xs">
+              <button type="button"
+                      data-pac="${escapeAttr(c.paciente_nome ?? "Paciente")}"
+                      data-pac-id="${escapeAttr(String(c.paciente_id))}"
+                      data-iso="${escapeAttr(c.data_hora_inicio)}"
+                      data-data="${escapeAttr(f.data)}"
+                      data-hora="${escapeAttr(f.hora)}"
+                      data-tipo="${escapeAttr(tipoSessao)}"
+                      data-msg="${escapeAttr(previewMsg)}"
+                      data-week="${escapeAttr(homeData.week_start)}"
+                      onclick="abrirModalProjetada(this)"
+                      class="w-full text-left hover:opacity-85 transition cursor-pointer space-y-0.5">
+                <div class="font-semibold truncate">${escapeHtml(c.paciente_nome ?? "Paciente")}</div>
+                <div class="text-[10px] opacity-85 capitalize">${escapeHtml(tipoSessao)} &bull; prevista (fixo)</div>
+              </button>
+              <form method="post" action="/psicologo/consultas/projetada/enviar-confirmacao" class="pt-0.5">
+                <input type="hidden" name="paciente_id" value="${escapeAttr(String(c.paciente_id))}" />
+                <input type="hidden" name="data_hora_inicio" value="${escapeAttr(c.data_hora_inicio)}" />
+                <input type="hidden" name="week_start" value="${escapeAttr(homeData.week_start)}" />
+                <button type="submit"
+                        data-preview-msg="${escapeAttr(previewMsg)}"
+                        title="${escapeAttr(previewMsg)}"
+                        onmouseenter="mostrarPreviewMensagem(this)"
+                        onmouseleave="ocultarPreviewMensagem()"
+                        onfocus="mostrarPreviewMensagem(this)"
+                        onblur="ocultarPreviewMensagem()"
+                        style="width: 100%; font-size: 10px; line-height: 1.25; padding: 3px 6px; border-radius: 4px; background-color: #16a34a; color: #ffffff; border: none; cursor: pointer; font-weight: 600;">
+                  Enviar confirmação
+                </button>
+              </form>
+            </div>`;
           }
           let calClass = "hh-cal-confirmada";
           if (c.status === "pendente_aprovacao") calClass = "hh-cal-pendente";
@@ -362,9 +384,13 @@ export function renderPsicologoHome(
         const dlg = document.getElementById("modal-root");
         if (!box || !dlg) return;
         const pac = btn.getAttribute("data-pac") || "Paciente";
+        const pacId = btn.getAttribute("data-pac-id") || "";
+        const iso = btn.getAttribute("data-iso") || "";
         const data = btn.getAttribute("data-data") || "";
         const hora = btn.getAttribute("data-hora") || "";
         const tipo = btn.getAttribute("data-tipo") || "semanal";
+        const msg = btn.getAttribute("data-msg") || "";
+        const week = btn.getAttribute("data-week") || "";
         box.innerHTML =
           '<div class="space-y-4">' +
             '<header class="flex items-start justify-between gap-3">' +
@@ -375,18 +401,44 @@ export function renderPsicologoHome(
               '</div>' +
               '<button type="button" class="btn btn-sm btn-circle btn-ghost" onclick="document.getElementById(\\'modal-root\\').close()">✕</button>' +
             '</header>' +
-            '<div class="text-xs text-slate-700 bg-base-200 p-3 rounded space-y-1">' +
+            '<div class="text-xs text-slate-700 bg-base-200 p-3 rounded space-y-1.5">' +
               '<p><strong>Plano:</strong> <span id="proj-tipo" class="capitalize"></span></p>' +
-              '<p>Esta sessão foi projetada automaticamente no calendário semanal a partir do horário fixo do paciente.</p>' +
+              '<p>Esta sessão foi projetada automaticamente a partir do horário fixo do paciente.</p>' +
             '</div>' +
-            '<div class="flex justify-end gap-2">' +
-              '<a href="/painel-psicologo/pacientes" class="btn btn-outline btn-sm">Gerenciar Pacientes</a>' +
+            '<div class="text-xs bg-base-100 border border-base-300 rounded p-3 space-y-1">' +
+              '<p class="font-semibold text-slate-700">Mensagem padrão de confirmação:</p>' +
+              '<p id="proj-msg" class="text-slate-600 whitespace-pre-wrap"></p>' +
+            '</div>' +
+            '<div class="flex flex-wrap justify-between items-center gap-2">' +
+              '<div class="flex flex-wrap gap-2">' +
+                '<form method="post" action="/psicologo/consultas/projetada/enviar-confirmacao">' +
+                  '<input type="hidden" name="paciente_id" id="proj-in-pac-1" />' +
+                  '<input type="hidden" name="data_hora_inicio" id="proj-in-iso-1" />' +
+                  '<input type="hidden" name="week_start" id="proj-in-week-1" />' +
+                  '<button type="submit" id="proj-btn-enviar" class="btn btn-success btn-sm text-white" onmouseenter="mostrarPreviewMensagem(this)" onmouseleave="ocultarPreviewMensagem()">Enviar mensagem de confirmação</button>' +
+                '</form>' +
+                '<form method="post" action="/psicologo/consultas/projetada/enviar-confirmacao">' +
+                  '<input type="hidden" name="paciente_id" id="proj-in-pac-2" />' +
+                  '<input type="hidden" name="data_hora_inicio" id="proj-in-iso-2" />' +
+                  '<input type="hidden" name="week_start" id="proj-in-week-2" />' +
+                  '<input type="hidden" name="apenas_confirmar" value="true" />' +
+                  '<button type="submit" class="btn btn-outline btn-primary btn-sm">Confirmar sessão na agenda</button>' +
+                '</form>' +
+              '</div>' +
               '<button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById(\\'modal-root\\').close()">Fechar</button>' +
             '</div>' +
           '</div>';
         box.querySelector("h2").textContent = pac;
         box.querySelector("header p").textContent = data + " às " + hora;
         box.querySelector("#proj-tipo").textContent = tipo;
+        box.querySelector("#proj-msg").textContent = msg;
+        box.querySelector("#proj-in-pac-1").value = pacId;
+        box.querySelector("#proj-in-iso-1").value = iso;
+        box.querySelector("#proj-in-week-1").value = week;
+        box.querySelector("#proj-in-pac-2").value = pacId;
+        box.querySelector("#proj-in-iso-2").value = iso;
+        box.querySelector("#proj-in-week-2").value = week;
+        box.querySelector("#proj-btn-enviar").setAttribute("data-preview-msg", msg);
         if (!dlg.open) dlg.showModal();
       }
     </script>
@@ -423,6 +475,35 @@ export function renderConsultaModalPartial(detail: any, tz: string): string {
         <p><strong>Horário:</strong> ${escapeHtml(fmt.data)} às ${escapeHtml(fmt.hora)} (${escapeHtml(tz)})</p>
         <p><strong>Tipo de Sessão:</strong> <span class="capitalize font-medium">${escapeHtml(p.tipo_recorrencia ?? "avulso")}</span></p>
         <p><strong>País / Fuso do Paciente:</strong> ${escapeHtml(p.country)} (${escapeHtml(p.time_zone)})</p>
+      </div>
+
+      <div class="border border-base-300 bg-base-50 p-3 rounded space-y-2">
+        <p class="text-xs font-semibold text-slate-700">Atualizar Status da Consulta</p>
+        <div class="flex flex-wrap gap-2">
+          ${
+            c.status !== "confirmada"
+              ? `
+            <form method="post" action="/psicologo/consultas/${c.id}/status">
+              <input type="hidden" name="status" value="confirmada" />
+              <button type="submit" class="btn btn-success btn-sm text-white">Confirmar Consulta</button>
+            </form>`
+              : ""
+          }
+          ${
+            c.status !== "realizada"
+              ? `
+            <form method="post" action="/psicologo/consultas/${c.id}/status">
+              <input type="hidden" name="status" value="realizada" />
+              <button type="submit" class="btn btn-primary btn-sm">Marcar como Realizada</button>
+            </form>`
+              : ""
+          }
+          ${
+            c.status === "confirmada" || c.status === "realizada"
+              ? `<span class="text-xs text-slate-500 self-center">Status atual: <strong class="capitalize">${escapeHtml(c.status)}</strong></span>`
+              : ""
+          }
+        </div>
       </div>
 
       ${
@@ -1040,7 +1121,8 @@ export function renderRelatoriosModal(data: any, tz?: string): string {
 export function renderNovoRelatorioPage(
   user: any,
   paciente: any,
-  errorMsg?: string
+  errorMsg?: string,
+  customTemplateMd?: string
 ): string {
   const tz = user?.time_zone || "America/Sao_Paulo";
   const hojeBr = new Intl.DateTimeFormat("pt-BR", {
@@ -1050,7 +1132,7 @@ export function renderNovoRelatorioPage(
     year: "numeric",
   }).format(new Date());
 
-  const templateMd = `# Relatório Clínico
+  const defaultTemplateMd = `# Relatório Clínico
 
 - **Paciente:** ${paciente.full_name}
 - **Data:** ${hojeBr}
@@ -1063,6 +1145,13 @@ export function renderNovoRelatorioPage(
 
 ## Encaminhamentos / Observações
 `;
+
+  const templateMd = customTemplateMd && customTemplateMd.trim()
+    ? customTemplateMd
+        .replace(/\{paciente_nome\}/g, paciente.full_name)
+        .replace(/\{data\}/g, hojeBr)
+        .replace(/\{psicologo_nome\}/g, user?.full_name ?? "")
+    : defaultTemplateMd;
 
   const content = `
     <div class="max-w-5xl mx-auto space-y-6">
@@ -1204,10 +1293,31 @@ export function renderVisualizarRelatorioPage(
         </div>
       </header>
 
-      <article class="card bg-base-100 border border-base-300 shadow-sm">
-        <div class="card-body p-6 sm:p-8">
+      <article class="hh-print-sheet card bg-base-100 border border-base-300 shadow-sm">
+        <div class="card-body p-6 sm:p-8 space-y-6">
+          <div class="print-only" style="border-bottom: 2px solid #0f766e; padding-bottom: 12px; margin-bottom: 18px;">
+            <div style="display: flex; justify-content: space-between; align-items: baseline;">
+              <strong style="font-size: 16pt; color: #0f766e;">Health Hub &mdash; Relatório Clínico</strong>
+              <span style="font-size: 9.5pt; color: #475569;">Emitido em ${escapeHtml(dataBr)}</span>
+            </div>
+            <div style="margin-top: 8px; font-size: 10pt; color: #1e293b;">
+              <div><strong>Psicólogo(a):</strong> ${escapeHtml(user?.full_name ?? "")}</div>
+              <div><strong>Paciente:</strong> ${escapeHtml(paciente.full_name)}</div>
+              <div><strong>Título:</strong> ${escapeHtml(relatorio.titulo)}</div>
+            </div>
+          </div>
+
           <div class="hh-markdown">
             ${htmlBody}
+          </div>
+
+          <div class="print-only" style="border-top: 1px solid #cbd5e1; margin-top: 32px; padding-top: 14px; font-size: 9pt; color: #475569;">
+            <div style="margin-top: 28px; width: 280px; border-top: 1px solid #334155; padding-top: 4px; color: #0f172a;">
+              ${escapeHtml(user?.full_name ?? "")}
+            </div>
+            <p style="margin-top: 12px; font-size: 8.5pt; color: #64748b;">
+              Documento confidencial protegido pela Lei Geral de Proteção de Dados (LGPD). Uso exclusivo para acompanhamento clínico.
+            </p>
           </div>
         </div>
       </article>

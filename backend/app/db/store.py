@@ -1,11 +1,15 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
+from pathlib import Path
 from typing import Optional, Protocol
+import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.engine import SessionLocal
 from app.db.repositories.nocode_repo import NoCodeBackendRepository
+from app.models.configuracao import PsicologoConfiguracao
 from app.models.consulta import Consultas, Status
 from app.models.relatorio import RelatorioPaciente
 from app.models.solicitacao_horario import SolicitacaoHorarioFixo, StatusSolicitacao
@@ -67,6 +71,7 @@ class ConsultaDTO:
     link_reuniao: Optional[str] = None
     google_event_id: Optional[str] = None
     lembrete_enviado: bool = False
+    lembrete_2h_enviado: bool = False
     justificativa_recusa: Optional[str] = None
     reagendamento_de_id: Optional[int] = None
 
@@ -95,6 +100,18 @@ class RelatorioDTO:
     conteudo_criptografado: str
     criado_em: datetime
     atualizado_em: datetime
+
+
+@dataclass
+class ConfiguracaoDTO:
+    psicologo_id: int
+    evolution_api_url: Optional[str] = None
+    evolution_api_key_cifrada: Optional[str] = None
+    evolution_instance: Optional[str] = None
+    template_relatorio_md: Optional[str] = None
+    template_msg_confirmacao_1d: Optional[str] = None
+    template_msg_lembrete_2h: Optional[str] = None
+    template_msg_confirmacao_prevista: Optional[str] = None
 
 
 class DataStore(Protocol):
@@ -132,7 +149,11 @@ class DataStore(Protocol):
         self, paciente_id: int, psicologa_id: Optional[int] = None
     ) -> list[RelatorioDTO]: ...
     def create_relatorio(self, data: dict) -> RelatorioDTO: ...
+    def update_relatorio(self, relatorio_id: int, data: dict) -> Optional[RelatorioDTO]: ...
     def delete_relatorio(self, relatorio_id: int) -> bool: ...
+
+    def get_configuracao(self, psicologo_id: int) -> Optional[ConfiguracaoDTO]: ...
+    def upsert_configuracao(self, psicologo_id: int, data: dict) -> ConfiguracaoDTO: ...
 
 
 class SqlAlchemyStore:
@@ -172,6 +193,7 @@ class SqlAlchemyStore:
             link_reuniao=c.link_reuniao,
             google_event_id=c.google_event_id,
             lembrete_enviado=c.lembrete_enviado,
+            lembrete_2h_enviado=bool(getattr(c, "lembrete_2h_enviado", False)),
             justificativa_recusa=c.justificativa_recusa,
             reagendamento_de_id=c.reagendamento_de_id,
         )
@@ -348,6 +370,54 @@ class SqlAlchemyStore:
         self.db.commit()
         return True
 
+    def update_relatorio(self, relatorio_id: int, data: dict) -> Optional[RelatorioDTO]:
+        r = self.db.query(RelatorioPaciente).filter(RelatorioPaciente.id == relatorio_id).first()
+        if not r:
+            return None
+        for k, v in data.items():
+            setattr(r, k, v)
+        r.atualizado_em = datetime.now(timezone.utc)
+        self.db.commit()
+        self.db.refresh(r)
+        return self._to_rel(r)
+
+    @staticmethod
+    def _to_cfg(c: PsicologoConfiguracao) -> ConfiguracaoDTO:
+        return ConfiguracaoDTO(
+            psicologo_id=c.psicologo_id,
+            evolution_api_url=c.evolution_api_url,
+            evolution_api_key_cifrada=c.evolution_api_key_cifrada,
+            evolution_instance=c.evolution_instance,
+            template_relatorio_md=c.template_relatorio_md,
+            template_msg_confirmacao_1d=c.template_msg_confirmacao_1d,
+            template_msg_lembrete_2h=c.template_msg_lembrete_2h,
+            template_msg_confirmacao_prevista=c.template_msg_confirmacao_prevista,
+        )
+
+    def get_configuracao(self, psicologo_id: int) -> Optional[ConfiguracaoDTO]:
+        c = (
+            self.db.query(PsicologoConfiguracao)
+            .filter(PsicologoConfiguracao.psicologo_id == psicologo_id)
+            .first()
+        )
+        return self._to_cfg(c) if c else None
+
+    def upsert_configuracao(self, psicologo_id: int, data: dict) -> ConfiguracaoDTO:
+        c = (
+            self.db.query(PsicologoConfiguracao)
+            .filter(PsicologoConfiguracao.psicologo_id == psicologo_id)
+            .first()
+        )
+        if not c:
+            c = PsicologoConfiguracao(psicologo_id=psicologo_id, **data)
+            self.db.add(c)
+        else:
+            for k, v in data.items():
+                setattr(c, k, v)
+        self.db.commit()
+        self.db.refresh(c)
+        return self._to_cfg(c)
+
 
 def _opt_str(val) -> Optional[str]:
     if val is None:
@@ -416,6 +486,7 @@ class NoCodeBackendStore:
             link_reuniao=_opt_str(r.get("link_reuniao")),
             google_event_id=_opt_str(r.get("google_event_id")),
             lembrete_enviado=_bool_val(r.get("lembrete_enviado"), default=False),
+            lembrete_2h_enviado=_bool_val(r.get("lembrete_2h_enviado"), default=False),
             justificativa_recusa=_opt_str(r.get("justificativa_recusa")),
             reagendamento_de_id=_opt_int(r.get("reagendamento_de_id")),
         )
@@ -528,7 +599,16 @@ class NoCodeBackendStore:
         return self.get_consulta_by_id(new_id)  # type: ignore
 
     def update_consulta(self, consulta_id: int, data: dict) -> Optional[ConsultaDTO]:
-        self.repo.update_record("consultas", consulta_id, self._serialize(data))
+        payload = self._serialize(data)
+        try:
+            self.repo.update_record("consultas", consulta_id, payload)
+        except httpx.HTTPStatusError:
+            if "lembrete_2h_enviado" in payload:
+                payload.pop("lembrete_2h_enviado", None)
+                if payload:
+                    self.repo.update_record("consultas", consulta_id, payload)
+            else:
+                raise
         return self.get_consulta_by_id(consulta_id)
 
     def get_solicitacao_by_id(self, sol_id: int) -> Optional[SolicitacaoHorarioDTO]:
@@ -581,6 +661,57 @@ class NoCodeBackendStore:
     def delete_relatorio(self, relatorio_id: int) -> bool:
         self.repo.delete_record("relatorios_paciente", relatorio_id)
         return True
+
+    def update_relatorio(self, relatorio_id: int, data: dict) -> Optional[RelatorioDTO]:
+        now = datetime.now(timezone.utc)
+        payload = self._serialize({"atualizado_em": now, **data})
+        self.repo.update_record("relatorios_paciente", relatorio_id, payload)
+        rows = self.repo.list_records("relatorios_paciente", {"limit": 1000})
+        found = next((self._row_to_rel(r) for r in rows if int(r["id"]) == relatorio_id), None)
+        return found
+
+    @staticmethod
+    def _prefs_path() -> Path:
+        return Path("health_hub_prefs.json")
+
+    def _read_prefs(self) -> dict:
+        p = self._prefs_path()
+        if not p.exists():
+            return {}
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+
+    def _write_prefs(self, prefs: dict) -> None:
+        self._prefs_path().write_text(
+            json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    def get_configuracao(self, psicologo_id: int) -> Optional[ConfiguracaoDTO]:
+        prefs = self._read_prefs()
+        row = prefs.get(str(psicologo_id))
+        if not isinstance(row, dict):
+            return None
+        return ConfiguracaoDTO(
+            psicologo_id=psicologo_id,
+            evolution_api_url=row.get("evolution_api_url"),
+            evolution_api_key_cifrada=row.get("evolution_api_key_cifrada"),
+            evolution_instance=row.get("evolution_instance"),
+            template_relatorio_md=row.get("template_relatorio_md"),
+            template_msg_confirmacao_1d=row.get("template_msg_confirmacao_1d"),
+            template_msg_lembrete_2h=row.get("template_msg_lembrete_2h"),
+            template_msg_confirmacao_prevista=row.get("template_msg_confirmacao_prevista"),
+        )
+
+    def upsert_configuracao(self, psicologo_id: int, data: dict) -> ConfiguracaoDTO:
+        prefs = self._read_prefs()
+        key = str(psicologo_id)
+        current = prefs.get(key) if isinstance(prefs.get(key), dict) else {}
+        current.update(data)
+        prefs[key] = current
+        self._write_prefs(prefs)
+        return self.get_configuracao(psicologo_id)  # type: ignore
 
 
 def create_store() -> tuple[DataStore, Optional[Session]]:

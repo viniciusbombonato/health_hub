@@ -62,3 +62,98 @@ export function renderLoginPage(errorMsg?: string): string {
     `,
   });
 }
+
+export function renderConfirmarConsultaPublicPage(opts: {
+  token?: string;
+  data?: {
+    paciente_nome: string;
+    psicologo_nome: string;
+    data_hora_inicio: string;
+    time_zone: string;
+    status: string;
+    pode_confirmar?: boolean;
+  };
+  confirmada?: boolean;
+  errorMsg?: string;
+}): string {
+  const fmtDataHora = (iso: string, tz: string) => {
+    const dt = new Date(iso);
+    const data = new Intl.DateTimeFormat("pt-BR", {
+      timeZone: tz,
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    }).format(dt);
+    const hora = new Intl.DateTimeFormat("pt-BR", {
+      timeZone: tz,
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(dt);
+    return { data, hora };
+  };
+
+  let bodyHtml = "";
+  if (opts.errorMsg) {
+    bodyHtml = `
+      <div role="alert" class="alert alert-error text-sm">${escapeHtml(opts.errorMsg)}</div>
+      <p class="text-xs text-slate-500">Se precisar de ajuda, entre em contato diretamente com seu psicólogo.</p>
+    `;
+  } else if (opts.data) {
+    const tz = opts.data.time_zone || "America/Sao_Paulo";
+    const f = fmtDataHora(opts.data.data_hora_inicio, tz);
+    if (opts.confirmada || opts.data.status === "confirmada") {
+      bodyHtml = `
+        <div role="status" class="p-4 rounded-lg text-sm" style="background-color: #dcfce7; border: 1px solid #86efac; color: #14532d;">
+          <strong>Presença confirmada com sucesso!</strong>
+          <p class="mt-1">Sua sessão está garantida na agenda.</p>
+        </div>
+        <div class="bg-base-200 rounded-lg p-4 text-sm space-y-1">
+          <p><strong>Paciente:</strong> ${escapeHtml(opts.data.paciente_nome)}</p>
+          <p><strong>Psicólogo(a):</strong> ${escapeHtml(opts.data.psicologo_nome)}</p>
+          <p><strong>Data:</strong> ${escapeHtml(f.data)} às ${escapeHtml(f.hora)} (${escapeHtml(tz)})</p>
+        </div>
+      `;
+    } else if (opts.data.pode_confirmar) {
+      bodyHtml = `
+        <p class="text-sm text-slate-600">
+          Olá, <strong>${escapeHtml(opts.data.paciente_nome)}</strong>! Confirme sua presença na sessão abaixo com apenas um clique:
+        </p>
+        <div class="bg-base-200 rounded-lg p-4 text-sm space-y-1">
+          <p><strong>Psicólogo(a):</strong> ${escapeHtml(opts.data.psicologo_nome)}</p>
+          <p><strong>Data:</strong> ${escapeHtml(f.data)}</p>
+          <p><strong>Horário:</strong> ${escapeHtml(f.hora)} (${escapeHtml(tz)})</p>
+        </div>
+        <form method="post" action="/confirmar-consulta">
+          <input type="hidden" name="token" value="${escapeHtml(opts.token ?? "")}" />
+          <button type="submit" class="btn btn-success w-full text-white">Confirmar minha presença</button>
+        </form>
+        <p class="text-xs text-slate-400 text-center">
+          Este link confirma apenas esta consulta, preservando sua privacidade sem ler suas conversas.
+        </p>
+      `;
+    } else {
+      bodyHtml = `
+        <div role="alert" class="alert alert-warning text-sm">
+          Esta consulta já está com status <strong>${escapeHtml(opts.data.status)}</strong> e não pode mais ser confirmada por este link.
+        </div>
+      `;
+    }
+  }
+
+  return renderLayout({
+    title: "Confirmar Presença",
+    content: `
+      <section class="max-w-md mx-auto py-10">
+        <article class="card bg-base-100 border border-base-300 shadow-sm">
+          <div class="card-body space-y-4">
+            <header>
+              <span class="badge badge-outline badge-xs text-primary">Confirmação Rápida</span>
+              <h1 class="text-xl font-semibold text-slate-900 mt-1">Confirmação de Sessão</h1>
+            </header>
+            ${bodyHtml}
+          </div>
+        </article>
+      </section>
+    `,
+  });
+}

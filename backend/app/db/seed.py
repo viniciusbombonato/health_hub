@@ -1,7 +1,7 @@
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from app.core.crypto import cifrar_texto_lgpd
+from app.core.crypto import cifrar_texto_lgpd, decifrar_texto_lgpd
 from app.core.security import gerar_hash_senha
 from app.db.store import DataStore, UserDTO
 from app.models.consulta import Status
@@ -32,11 +32,51 @@ _PACIENTES_SEED = [
 ]
 
 _RELATORIOS_FICTICIOS = [
-    ("Anamnese e Queixa Principal", "Paciente relata sobrecarga no trabalho e dificuldade para desacelerar no período noturno. Estabelecidos objetivos terapêuticos iniciais."),
-    ("Evolução Clínica - Semana 2", "Boa adesão às técnicas de respiração diafragmática e diário de pensamentos. Melhora perceptível na qualidade do sono."),
-    ("Acompanhamento de Rotina", "Paciente trouxe reflexões sobre limites interpessoais e comunicação assertiva no ambiente familiar."),
-    ("Revisão de Plano Terapêutico", "Consolidados avanços no manejo da ansiedade. Mantida frequência de sessões para fortalecimento de autonomia."),
+    (
+        "Anamnese e Queixa Principal",
+        "Sobrecarga no trabalho e dificuldade para desacelerar no período noturno.",
+        "Paciente relata exaustão física e mental nos últimos meses, associada a metas elevadas e dificuldade em desligar-se das demandas profissionais fora do expediente. Demonstra boa abertura ao vínculo terapêutico.",
+        "Estabelecidos objetivos terapêuticos iniciais com foco em higiene do sono e organização da rotina.",
+    ),
+    (
+        "Evolução Clínica - Semana 2",
+        "Acompanhamento de ansiedade e qualidade do sono.",
+        "Boa adesão às técnicas de respiração diafragmática e ao diário de pensamentos automáticos. Paciente percebeu melhora gradual na latência do sono e menor ruminação antes de dormir.",
+        "Manter registro semanal de gatilhos e praticar pausas breves ao longo do dia.",
+    ),
+    (
+        "Acompanhamento de Rotina",
+        "Limites interpessoais e comunicação no ambiente familiar.",
+        "Paciente trouxe reflexões importantes sobre dificuldade em dizer não e sensação de culpa ao priorizar o próprio descanso. Trabalhada distinção entre acolhimento e sobrecarga emocional.",
+        "Experimentar comunicação assertiva em pelo menos uma situação cotidiana até o próximo encontro.",
+    ),
+    (
+        "Revisão de Plano Terapêutico",
+        "Avaliação de progresso e manutenção de estratégias de enfrentamento.",
+        "Consolidados avanços significativos no manejo da ansiedade e na autorregulação emocional. Paciente relata maior clareza na tomada de decisões e estabilidade na rotina semanal.",
+        "Mantida frequência de sessões para fortalecimento da autonomia e prevenção de recaídas.",
+    ),
 ]
+
+
+def _formatar_relatorio_md(
+    paciente_nome: str,
+    data_br: str,
+    queixa: str,
+    anotacoes: str,
+    encaminhamentos: str,
+) -> str:
+    return (
+        "# Relatório Clínico\n\n"
+        f"- **Paciente:** {paciente_nome}\n"
+        f"- **Data:** {data_br}\n\n"
+        "## Queixa / Demanda Principal\n"
+        f"{queixa}\n\n"
+        "## Anotações da Sessão\n"
+        f"{anotacoes}\n\n"
+        "## Encaminhamentos / Observações\n"
+        f"{encaminhamentos}\n"
+    )
 
 
 def seed_initial_data(store: DataStore) -> None:
@@ -107,6 +147,36 @@ def seed_initial_data(store: DataStore) -> None:
     agora_utc = datetime.now(timezone.utc)
     for idx, p in enumerate(pacientes):
         if store.list_consultas(paciente_id=p.id):
+            # Garante que relatórios legados dos primeiros 10 pacientes sejam atualizados para Markdown padrão
+            if idx < 10:
+                rels_existentes = store.list_relatorios(p.id, psicologa_id=admin.id)
+                if not rels_existentes:
+                    data_br = hoje_local.strftime("%d/%m/%Y")
+                    titulo_1, q1, a1, e1 = _RELATORIOS_FICTICIOS[idx % len(_RELATORIOS_FICTICIOS)]
+                    store.create_relatorio(
+                        {
+                            "paciente_id": p.id,
+                            "psicologa_id": admin.id,
+                            "titulo": titulo_1,
+                            "conteudo_criptografado": cifrar_texto_lgpd(
+                                _formatar_relatorio_md(p.full_name, data_br, q1, a1, e1)
+                            ),
+                        }
+                    )
+                else:
+                    for r_idx, rel in enumerate(rels_existentes):
+                        try:
+                            texto_atual = decifrar_texto_lgpd(rel.conteudo_criptografado)
+                        except Exception:
+                            continue
+                        if texto_atual.startswith(f"[{p.full_name}] ") and not texto_atual.lstrip().startswith("# Relatório Clínico"):
+                            data_rel_br = rel.criado_em.astimezone(fuso_psi).strftime("%d/%m/%Y")
+                            _t, q, a, e = _RELATORIOS_FICTICIOS[(idx + r_idx) % len(_RELATORIOS_FICTICIOS)]
+                            novo_md = _formatar_relatorio_md(p.full_name, data_rel_br, q, a, e)
+                            store.update_relatorio(
+                                rel.id,
+                                {"conteudo_criptografado": cifrar_texto_lgpd(novo_md)},
+                            )
             continue
 
         hora_int = int((p.horario_fixo or "09:00").split(":")[0])
@@ -187,28 +257,30 @@ def seed_initial_data(store: DataStore) -> None:
                 }
             )
 
-        # 5. Relatórios fictícios criptografados (LGPD) para os primeiros 10 pacientes
+        # 5. Relatórios fictícios criptografados (LGPD) em Markdown padrão para os primeiros 10 pacientes
         if idx < 10:
-            titulo_1, texto_1 = _RELATORIOS_FICTICIOS[idx % len(_RELATORIOS_FICTICIOS)]
+            data_br = hoje_local.strftime("%d/%m/%Y")
+            titulo_1, q1, a1, e1 = _RELATORIOS_FICTICIOS[idx % len(_RELATORIOS_FICTICIOS)]
             store.create_relatorio(
                 {
                     "paciente_id": p.id,
                     "psicologa_id": admin.id,
                     "titulo": titulo_1,
                     "conteudo_criptografado": cifrar_texto_lgpd(
-                        f"[{p.full_name}] {texto_1}"
+                        _formatar_relatorio_md(p.full_name, data_br, q1, a1, e1)
                     ),
                 }
             )
             if idx % 2 == 0:
-                titulo_2, texto_2 = _RELATORIOS_FICTICIOS[(idx + 1) % len(_RELATORIOS_FICTICIOS)]
+                titulo_2, q2, a2, e2 = _RELATORIOS_FICTICIOS[(idx + 1) % len(_RELATORIOS_FICTICIOS)]
+                data_br_2 = (hoje_local - timedelta(days=7)).strftime("%d/%m/%Y")
                 store.create_relatorio(
                     {
                         "paciente_id": p.id,
                         "psicologa_id": admin.id,
                         "titulo": titulo_2,
                         "conteudo_criptografado": cifrar_texto_lgpd(
-                            f"[{p.full_name}] {texto_2}"
+                            _formatar_relatorio_md(p.full_name, data_br_2, q2, a2, e2)
                         ),
                     }
                 )

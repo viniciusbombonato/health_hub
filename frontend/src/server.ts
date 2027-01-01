@@ -1,6 +1,11 @@
 import { apiRequest } from "./lib/api-client";
 import { buildSessionCookie, clearSessionCookie, getCookie, SESSION_COOKIE } from "./lib/session";
-import { renderHomePage, renderLoginPage } from "./views/pages/auth";
+import { renderConfirmarConsultaPublicPage, renderHomePage, renderLoginPage } from "./views/pages/auth";
+import {
+  renderConfigPerfilPage,
+  renderConfigTemplatesPage,
+  renderConfigWhatsappPage,
+} from "./views/pages/configuracoes";
 import { renderPacienteDashboard } from "./views/pages/paciente";
 import {
   renderConsultaModalPartial,
@@ -76,6 +81,43 @@ Bun.serve({
 
     if (path === "/auth/logout" && method === "POST") {
       return redirect("/login", { "Set-Cookie": clearSessionCookie() });
+    }
+
+    // Confirmação pública em 1 clique (não invasiva, sem login)
+    if (path === "/confirmar-consulta" && method === "GET") {
+      const confirmToken = url.searchParams.get("token") ?? "";
+      if (!confirmToken) {
+        return htmlResponse(
+          renderConfirmarConsultaPublicPage({ errorMsg: "Link de confirmação inválido ou ausente." }),
+          400
+        );
+      }
+      const res = await apiRequest(`/public/confirmar-consulta?token=${encodeURIComponent(confirmToken)}`);
+      if (!res.ok) {
+        return htmlResponse(
+          renderConfirmarConsultaPublicPage({ errorMsg: res.errorMessage ?? "Link inválido ou expirado." }),
+          res.status
+        );
+      }
+      return htmlResponse(renderConfirmarConsultaPublicPage({ token: confirmToken, data: res.data }));
+    }
+
+    if (path === "/confirmar-consulta" && method === "POST") {
+      const form = await req.formData();
+      const confirmToken = String(form.get("token") ?? "");
+      const res = await apiRequest("/public/confirmar-consulta", {
+        method: "POST",
+        body: { token: confirmToken },
+      });
+      if (!res.ok) {
+        return htmlResponse(
+          renderConfirmarConsultaPublicPage({ errorMsg: res.errorMessage ?? "Não foi possível confirmar." }),
+          res.status
+        );
+      }
+      return htmlResponse(
+        renderConfirmarConsultaPublicPage({ token: confirmToken, data: res.data, confirmada: true })
+      );
     }
 
     // Rotas do Paciente
@@ -191,11 +233,16 @@ Bun.serve({
       const novoRelMatch = path.match(/^\/painel-psicologo\/pacientes\/(\d+)\/relatorios\/novo$/);
       if (novoRelMatch && method === "GET") {
         const pacId = novoRelMatch[1];
-        const rels = await apiRequest(`/psicologo/pacientes/${pacId}/relatorios`, { token });
+        const [rels, cfg] = await Promise.all([
+          apiRequest(`/psicologo/pacientes/${pacId}/relatorios`, { token }),
+          apiRequest("/psicologo/configuracoes", { token }),
+        ]);
         if (!rels.ok || !rels.data?.paciente) {
           return htmlResponse("Paciente não encontrado.", rels.status || 404);
         }
-        return htmlResponse(renderNovoRelatorioPage(user, rels.data.paciente));
+        return htmlResponse(
+          renderNovoRelatorioPage(user, rels.data.paciente, undefined, cfg.ok ? cfg.data?.template_relatorio_md : undefined)
+        );
       }
 
       if (novoRelMatch && method === "POST") {
@@ -209,12 +256,20 @@ Bun.serve({
           body: { titulo, conteudo },
         });
         if (!res.ok) {
-          const rels = await apiRequest(`/psicologo/pacientes/${pacId}/relatorios`, { token });
+          const [rels, cfg] = await Promise.all([
+            apiRequest(`/psicologo/pacientes/${pacId}/relatorios`, { token }),
+            apiRequest("/psicologo/configuracoes", { token }),
+          ]);
           if (!rels.ok || !rels.data?.paciente) {
             return htmlResponse("Paciente não encontrado.", 404);
           }
           return htmlResponse(
-            renderNovoRelatorioPage(user, rels.data.paciente, res.errorMessage ?? "Erro ao salvar relatório."),
+            renderNovoRelatorioPage(
+              user,
+              rels.data.paciente,
+              res.errorMessage ?? "Erro ao salvar relatório.",
+              cfg.ok ? cfg.data?.template_relatorio_md : undefined
+            ),
             res.status
           );
         }
@@ -361,6 +416,177 @@ Bun.serve({
           body: patchBody,
         });
         return redirect("/painel-psicologo/pacientes");
+      }
+
+      // Configurações do Psicólogo (engrenagem -> navbar lateral)
+      if (path === "/painel-psicologo/configuracoes" && method === "GET") {
+        return redirect("/painel-psicologo/configuracoes/whatsapp");
+      }
+
+      if (path === "/painel-psicologo/configuracoes/whatsapp" && method === "GET") {
+        const cfg = await apiRequest("/psicologo/configuracoes", { token });
+        const msg = url.searchParams.get("msg");
+        const err = url.searchParams.get("err");
+        const feedback = err
+          ? { type: "error" as const, text: err }
+          : msg
+          ? { type: "success" as const, text: msg }
+          : undefined;
+        return htmlResponse(renderConfigWhatsappPage(user, cfg.data, feedback));
+      }
+
+      if (path === "/painel-psicologo/configuracoes/whatsapp" && method === "POST") {
+        const form = await req.formData();
+        const body: Record<string, any> = {
+          evolution_api_url: String(form.get("evolution_api_url") ?? ""),
+          evolution_instance: String(form.get("evolution_instance") ?? ""),
+        };
+        const apiKey = String(form.get("evolution_api_key") ?? "").trim();
+        if (apiKey) body.evolution_api_key = apiKey;
+        const res = await apiRequest("/psicologo/configuracoes/whatsapp", {
+          method: "PUT",
+          token,
+          body,
+        });
+        const param = res.ok
+          ? `msg=${encodeURIComponent("Configurações de WhatsApp salvas com sucesso!")}`
+          : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao salvar configurações.")}`;
+        return redirect(`/painel-psicologo/configuracoes/whatsapp?${param}`);
+      }
+
+      if (path === "/painel-psicologo/configuracoes/whatsapp/testar" && method === "POST") {
+        const res = await apiRequest("/psicologo/configuracoes/whatsapp/testar", {
+          method: "POST",
+          token,
+        });
+        let param = `err=${encodeURIComponent(res.errorMessage ?? "Falha ao testar conexão.")}`;
+        if (res.ok) {
+          if (res.data?.conectada) {
+            param = `msg=${encodeURIComponent("WhatsApp conectado com sucesso!")}`;
+          } else if (!res.data?.configurada) {
+            param = `msg=${encodeURIComponent("Modo Simulação ativo (preencha URL, Instância e API Key para conectar).")}`;
+          } else {
+            param = `err=${encodeURIComponent(`Status retornado pela Evolution API: ${res.data?.estado ?? "desconhecido"}`)}`;
+          }
+        }
+        return redirect(`/painel-psicologo/configuracoes/whatsapp?${param}`);
+      }
+
+      if (path === "/painel-psicologo/configuracoes/templates" && method === "GET") {
+        const cfg = await apiRequest("/psicologo/configuracoes", { token });
+        const msg = url.searchParams.get("msg");
+        const err = url.searchParams.get("err");
+        const feedback = err
+          ? { type: "error" as const, text: err }
+          : msg
+          ? { type: "success" as const, text: msg }
+          : undefined;
+        return htmlResponse(renderConfigTemplatesPage(user, cfg.data, feedback));
+      }
+
+      if (path === "/painel-psicologo/configuracoes/templates" && method === "POST") {
+        const form = await req.formData();
+        const restaurar = form.get("restaurar_padroes") === "true";
+        const res = await apiRequest("/psicologo/configuracoes/templates", {
+          method: "PUT",
+          token,
+          body: restaurar
+            ? { restaurar_padroes: true }
+            : {
+                template_relatorio_md: String(form.get("template_relatorio_md") ?? ""),
+                template_msg_confirmacao_prevista: String(form.get("template_msg_confirmacao_prevista") ?? ""),
+                template_msg_confirmacao_1d: String(form.get("template_msg_confirmacao_1d") ?? ""),
+                template_msg_lembrete_2h: String(form.get("template_msg_lembrete_2h") ?? ""),
+              },
+        });
+        const param = res.ok
+          ? `msg=${encodeURIComponent(restaurar ? "Templates restaurados para o padrão!" : "Templates salvos com sucesso!")}`
+          : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao salvar templates.")}`;
+        return redirect(`/painel-psicologo/configuracoes/templates?${param}`);
+      }
+
+      if (path === "/painel-psicologo/configuracoes/perfil" && method === "GET") {
+        const msg = url.searchParams.get("msg");
+        const err = url.searchParams.get("err");
+        const feedback = err
+          ? { type: "error" as const, text: err }
+          : msg
+          ? { type: "success" as const, text: msg }
+          : undefined;
+        return htmlResponse(renderConfigPerfilPage(user, feedback));
+      }
+
+      if (path === "/painel-psicologo/configuracoes/perfil" && method === "POST") {
+        const form = await req.formData();
+        const res = await apiRequest("/psicologo/perfil", {
+          method: "PATCH",
+          token,
+          body: {
+            full_name: String(form.get("full_name") ?? ""),
+            age: Number(form.get("age") ?? 30),
+            phone: String(form.get("phone") ?? ""),
+            country: String(form.get("country") ?? "BR"),
+            time_zone: String(form.get("time_zone") ?? "America/Sao_Paulo"),
+          },
+        });
+        const param = res.ok
+          ? `msg=${encodeURIComponent("Perfil atualizado com sucesso!")}`
+          : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao atualizar perfil.")}`;
+        return redirect(`/painel-psicologo/configuracoes/perfil?${param}`);
+      }
+
+      if (path === "/painel-psicologo/configuracoes/perfil/senha" && method === "POST") {
+        const form = await req.formData();
+        const res = await apiRequest("/auth/change-password", {
+          method: "POST",
+          token,
+          body: {
+            current_password: String(form.get("current_password") ?? ""),
+            new_password: String(form.get("new_password") ?? ""),
+          },
+        });
+        const param = res.ok
+          ? `msg=${encodeURIComponent("Senha alterada com sucesso!")}`
+          : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao alterar senha.")}`;
+        return redirect(`/painel-psicologo/configuracoes/perfil?${param}`);
+      }
+
+      if (path === "/psicologo/consultas/projetada/enviar-confirmacao" && method === "POST") {
+        const form = await req.formData();
+        const weekStart = String(form.get("week_start") ?? "");
+        const apenasConfirmar = form.get("apenas_confirmar") === "true";
+        const res = await apiRequest("/psicologo/consultas/projetada/enviar-confirmacao", {
+          method: "POST",
+          token,
+          body: {
+            paciente_id: Number(form.get("paciente_id")),
+            data_hora_inicio: String(form.get("data_hora_inicio") ?? ""),
+            apenas_confirmar: apenasConfirmar,
+          },
+        });
+        const wsQuery = weekStart ? `week_start=${encodeURIComponent(weekStart)}&` : "";
+        const msgOk = apenasConfirmar
+          ? "Sessão confirmada na agenda!"
+          : "Mensagem de confirmação enviada ao paciente com link de 1 clique!";
+        const param = res.ok
+          ? `${wsQuery}msg=${encodeURIComponent(msgOk)}`
+          : `${wsQuery}err=${encodeURIComponent(res.errorMessage ?? "Erro ao processar confirmação.")}`;
+        return redirect(`/painel-psicologo?${param}`);
+      }
+
+      const postConsultaStatus = path.match(/^\/psicologo\/consultas\/(\d+)\/status$/);
+      if (postConsultaStatus && method === "POST") {
+        const form = await req.formData();
+        const statusNovo = String(form.get("status") ?? "");
+        const res = await apiRequest(`/psicologo/consultas/${postConsultaStatus[1]}/status`, {
+          method: "PATCH",
+          token,
+          body: { status: statusNovo },
+        });
+        const param = res.ok
+          ? `msg=${encodeURIComponent(`Status da consulta atualizado para ${statusNovo}!`)}`
+          : `err=${encodeURIComponent(res.errorMessage ?? "Erro ao atualizar status.")}`;
+        return redirect(`/painel-psicologo?${param}`);
       }
 
       const postConsultaAction = path.match(/^\/psicologo\/consultas\/(\d+)\/(aprovar|recusar|cancelar|reagendar|lembrete|sugerir-horarios)$/);

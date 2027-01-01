@@ -56,6 +56,7 @@ class Consultas(Base):
     link_reuniao: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     google_event_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     lembrete_enviado: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    lembrete_2h_enviado: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     justificativa_recusa: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     reagendamento_de_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 

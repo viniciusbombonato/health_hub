@@ -20,6 +20,7 @@ def _garantir_colunas_integracoes() -> None:
     migracoes = [
         ("users", "google_refresh_token_cifrado", "TEXT"),
         ("consultas", "google_event_id", "VARCHAR(255)"),
+        ("consultas", "lembrete_2h_enviado", "BOOLEAN DEFAULT FALSE"),
     ]
     with engine.begin() as conn:
         for tabela, coluna, tipo_sql in migracoes:

@@ -20,12 +20,17 @@ from app.models.consulta import Status
 from app.models.solicitacao_horario import StatusSolicitacao
 from app.models.user import RecorrenciaTipo, UserType
 from app.schemas.domain import (
+    ConfiguracaoTemplatesUpdate,
+    ConfiguracaoWhatsappUpdate,
+    ConfirmarProjetadaRequest,
     ConsultaOut,
     ConsultaReagendarRequest,
+    ConsultaStatusUpdateRequest,
     EnviarBoasVindasRequest,
     PacienteCreateByPsicologo,
     PacienteCreatedResponse,
     PacienteUpdateByPsicologo,
+    PerfilPsicologoUpdate,
     RecusarRequest,
     RelatorioCreate,
     RelatorioOut,
@@ -37,6 +42,7 @@ from app.services.agendamento import (
     resolver_link_meet,
     validar_regras_agendamento,
 )
+from app.services.configuracoes import obter_configuracao_efetiva, obter_templates_padrao
 from app.services.insights import calcular_insights_psicologo
 from app.services.meet import (
     atualizar_evento_meet,
@@ -48,6 +54,8 @@ from app.services.meet import (
 )
 from app.services.whatsapp import (
     enviar_mensagem_whatsapp,
+    formatar_mensagem_confirmacao_prevista,
+    gerar_link_confirmacao_consulta,
     notificar_consulta_cancelada,
     notificar_consulta_confirmada,
     notificar_consulta_reagendada,
@@ -145,6 +153,7 @@ def psicologo_home(
 
     inicio_semana_atual = hoje_local - timedelta(days=hoje_local.weekday())
     agenda_serializada = [_serialize_consulta(c) for c in agenda]
+    cfg_efetiva = obter_configuracao_efetiva(store, current_user.id)
 
     slots_ocupados_utc = {
         c.data_hora_inicio
@@ -207,6 +216,13 @@ def psicologo_home(
             continue
 
         slots_ocupados_utc.add(inicio_utc)
+        msg_preview = formatar_mensagem_confirmacao_prevista(
+            inicio_utc,
+            pac,
+            current_user,
+            link_confirmacao="(link de confirmação 1-clique)",
+            template=cfg_efetiva["template_msg_confirmacao_prevista"],
+        )
         agenda_serializada.append(
             {
                 "id": None,
@@ -218,12 +234,14 @@ def psicologo_home(
                 "link_reuniao": None,
                 "google_event_id": None,
                 "lembrete_enviado": False,
+                "lembrete_2h_enviado": False,
                 "justificativa_recusa": None,
                 "reagendamento_de_id": None,
                 "paciente_nome": pac.full_name,
                 "psicologa_nome": current_user.full_name,
                 "tipo_recorrencia": pac.tipo_recorrencia.value,
                 "is_projetada": True,
+                "mensagem_confirmacao_preview": msg_preview,
             }
         )
 
@@ -394,6 +412,98 @@ def recusar_consulta(
     return ConsultaOut.model_validate(atualizada)
 
 
+@router.post("/consultas/projetada/enviar-confirmacao")
+def enviar_confirmacao_consulta_projetada(
+    payload: ConfirmarProjetadaRequest,
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    paciente = store.get_user_by_id(payload.paciente_id)
+    if (
+        not paciente
+        or paciente.tipo != UserType.Paciente
+        or paciente.psicologo_responsavel_id != current_user.id
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
+
+    inicio_utc = (
+        payload.data_hora_inicio.replace(tzinfo=timezone.utc)
+        if payload.data_hora_inicio.tzinfo is None
+        else payload.data_hora_inicio.astimezone(timezone.utc)
+    )
+    fim_utc = inicio_utc + timedelta(minutes=50)
+
+    existentes = store.list_consultas(psicologa_id=current_user.id, paciente_id=paciente.id)
+    consulta = next(
+        (
+            c
+            for c in existentes
+            if c.data_hora_inicio == inicio_utc
+            and c.status not in (Status.CANCELADA, Status.RECUSADA)
+        ),
+        None,
+    )
+
+    status_inicial = Status.CONFIRMADA if payload.apenas_confirmar else Status.PENDENTE_APROVACAO
+    if not consulta:
+        consulta = store.create_consulta(
+            {
+                "psicologa_id": current_user.id,
+                "paciente_id": paciente.id,
+                "data_hora_inicio": inicio_utc,
+                "data_hora_fim": fim_utc,
+                "status": status_inicial,
+                "link_reuniao": resolver_link_meet(paciente),
+            }
+        )
+
+    if payload.apenas_confirmar:
+        consulta = store.update_consulta(consulta.id, {"status": Status.CONFIRMADA}) or consulta
+        return {"status": "confirmada", "consulta": ConsultaOut.model_validate(consulta).model_dump()}
+
+    cfg = obter_configuracao_efetiva(store, current_user.id)
+    link = gerar_link_confirmacao_consulta(consulta.id, paciente.id)
+    msg = formatar_mensagem_confirmacao_prevista(
+        consulta.data_hora_inicio,
+        paciente,
+        current_user,
+        link_confirmacao=link,
+        template=cfg["template_msg_confirmacao_prevista"],
+    )
+    enviado = enviar_mensagem_whatsapp(paciente.phone, msg, evo_cfg=cfg)
+    if not enviado:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Falha ao enviar confirmação pela Evolution API.",
+        )
+    consulta = store.update_consulta(consulta.id, {"lembrete_enviado": True}) or consulta
+    return {
+        "status": "enviada",
+        "consulta": ConsultaOut.model_validate(consulta).model_dump(),
+        "mensagem_enviada": msg,
+        "link_confirmacao": link,
+    }
+
+
+@router.patch("/consultas/{consulta_id}/status", response_model=ConsultaOut)
+def atualizar_status_consulta(
+    consulta_id: int,
+    payload: ConsultaStatusUpdateRequest,
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    if payload.status not in (Status.CONFIRMADA, Status.REALIZADA):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Status permitido apenas: confirmada ou realizada.",
+        )
+    c = store.get_consulta_by_id(consulta_id)
+    if not c or c.psicologa_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta não encontrada.")
+    atualizada = store.update_consulta(c.id, {"status": payload.status})
+    return ConsultaOut.model_validate(atualizada)
+
+
 @router.post("/consultas/{consulta_id}/lembrete")
 def enviar_lembrete_manual(
     consulta_id: int,
@@ -406,7 +516,8 @@ def enviar_lembrete_manual(
     paciente = store.get_user_by_id(c.paciente_id)
     if not paciente:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
-    enviado = processar_lembrete_consulta(c, paciente, current_user)
+    cfg = obter_configuracao_efetiva(store, current_user.id)
+    enviado = processar_lembrete_consulta(c, paciente, current_user, cfg=cfg)
     if not enviado:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -584,7 +695,8 @@ def enviar_boas_vindas_paciente(
         or paciente.psicologo_responsavel_id != current_user.id
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado.")
-    enviado = enviar_mensagem_whatsapp(paciente.phone, payload.mensagem)
+    cfg = obter_configuracao_efetiva(store, current_user.id)
+    enviado = enviar_mensagem_whatsapp(paciente.phone, payload.mensagem, evo_cfg=cfg)
     if not enviado:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -594,14 +706,125 @@ def enviar_boas_vindas_paciente(
 
 
 @router.get("/integracoes/status")
-def status_integracoes(current_user: UserDTO = Depends(require_psicologo)):
+def status_integracoes(
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    cfg = obter_configuracao_efetiva(store, current_user.id)
     return {
-        "evolution": verificar_status_evolution(),
+        "evolution": verificar_status_evolution(cfg),
         "google_meet": {
             "configurado": google_oauth_configurado(),
             "conectado": bool(current_user.google_refresh_token_cifrado),
         },
     }
+
+
+@router.get("/configuracoes")
+def obter_configuracoes(
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    cfg = obter_configuracao_efetiva(store, current_user.id)
+    return {
+        "evolution_api_url": cfg["evolution_api_url"],
+        "evolution_instance": cfg["evolution_instance"],
+        "evolution_api_key_configurada": cfg["evolution_api_key_configurada"],
+        "evolution_status": verificar_status_evolution(cfg),
+        "template_relatorio_md": cfg["template_relatorio_md"],
+        "template_msg_confirmacao_1d": cfg["template_msg_confirmacao_1d"],
+        "template_msg_lembrete_2h": cfg["template_msg_lembrete_2h"],
+        "template_msg_confirmacao_prevista": cfg["template_msg_confirmacao_prevista"],
+        "defaults": obter_templates_padrao(),
+    }
+
+
+@router.put("/configuracoes/whatsapp")
+def salvar_configuracoes_whatsapp(
+    payload: ConfiguracaoWhatsappUpdate,
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    updates: dict = {
+        "evolution_api_url": payload.evolution_api_url.strip().rstrip("/"),
+        "evolution_instance": payload.evolution_instance.strip(),
+    }
+    if payload.evolution_api_key is not None and payload.evolution_api_key.strip():
+        updates["evolution_api_key_cifrada"] = cifrar_texto_lgpd(payload.evolution_api_key.strip())
+    store.upsert_configuracao(current_user.id, updates)
+    cfg = obter_configuracao_efetiva(store, current_user.id)
+    return {
+        "status": "salvo",
+        "evolution_api_url": cfg["evolution_api_url"],
+        "evolution_instance": cfg["evolution_instance"],
+        "evolution_api_key_configurada": cfg["evolution_api_key_configurada"],
+        "evolution_status": verificar_status_evolution(cfg),
+    }
+
+
+@router.post("/configuracoes/whatsapp/testar")
+def testar_configuracoes_whatsapp(
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    cfg = obter_configuracao_efetiva(store, current_user.id)
+    return verificar_status_evolution(cfg)
+
+
+@router.put("/configuracoes/templates")
+def salvar_configuracoes_templates(
+    payload: ConfiguracaoTemplatesUpdate,
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    if payload.restaurar_padroes:
+        updates: dict = {
+            "template_relatorio_md": None,
+            "template_msg_confirmacao_1d": None,
+            "template_msg_lembrete_2h": None,
+            "template_msg_confirmacao_prevista": None,
+        }
+    else:
+        updates = {}
+        if payload.template_relatorio_md is not None:
+            updates["template_relatorio_md"] = payload.template_relatorio_md.strip() or None
+        if payload.template_msg_confirmacao_1d is not None:
+            updates["template_msg_confirmacao_1d"] = payload.template_msg_confirmacao_1d.strip() or None
+        if payload.template_msg_lembrete_2h is not None:
+            updates["template_msg_lembrete_2h"] = payload.template_msg_lembrete_2h.strip() or None
+        if payload.template_msg_confirmacao_prevista is not None:
+            updates["template_msg_confirmacao_prevista"] = (
+                payload.template_msg_confirmacao_prevista.strip() or None
+            )
+    store.upsert_configuracao(current_user.id, updates)
+    cfg = obter_configuracao_efetiva(store, current_user.id)
+    return {
+        "status": "restaurado" if payload.restaurar_padroes else "salvo",
+        "template_relatorio_md": cfg["template_relatorio_md"],
+        "template_msg_confirmacao_1d": cfg["template_msg_confirmacao_1d"],
+        "template_msg_lembrete_2h": cfg["template_msg_lembrete_2h"],
+        "template_msg_confirmacao_prevista": cfg["template_msg_confirmacao_prevista"],
+        "defaults": obter_templates_padrao(),
+    }
+
+
+@router.patch("/perfil", response_model=UserOut)
+def atualizar_perfil_psicologo(
+    payload: PerfilPsicologoUpdate,
+    current_user: UserDTO = Depends(require_psicologo),
+    store: DataStore = Depends(get_store),
+):
+    data = payload.model_dump(exclude_unset=True)
+    if "full_name" in data and data["full_name"] is not None:
+        data["full_name"] = data["full_name"].strip()
+    if "phone" in data and data["phone"] is not None:
+        data["phone"] = _validar_telefone_e164(data["phone"])
+    if "time_zone" in data and data["time_zone"] is not None:
+        data["time_zone"] = _validar_fuso(data["time_zone"])
+    if "country" in data and data["country"]:
+        data["country"] = data["country"].upper()
+    atualizado = store.update_user(current_user.id, data)
+    return UserOut.model_validate(atualizado)
 
 
 @router.get("/integracoes/google/connect")

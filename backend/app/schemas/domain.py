@@ -51,6 +51,7 @@ class ConsultaOut(BaseModel):
     link_reuniao: Optional[str] = None
     google_event_id: Optional[str] = None
     lembrete_enviado: bool = False
+    lembrete_2h_enviado: bool = False
     justificativa_recusa: Optional[str] = None
     reagendamento_de_id: Optional[int] = None
     paciente_nome: Optional[str] = None
@@ -61,6 +62,42 @@ class ConsultaOut(BaseModel):
 
 class ConsultaReagendarRequest(BaseModel):
     data_hora_inicio: datetime
+
+
+class ConfirmarProjetadaRequest(BaseModel):
+    paciente_id: int
+    data_hora_inicio: datetime
+    apenas_confirmar: bool = False
+
+
+class ConsultaStatusUpdateRequest(BaseModel):
+    status: Status
+
+
+class ConfirmacaoPublicaRequest(BaseModel):
+    token: str = Field(..., min_length=10)
+
+
+class ConfiguracaoWhatsappUpdate(BaseModel):
+    evolution_api_url: str = Field(default="", max_length=500)
+    evolution_api_key: Optional[str] = Field(default=None, max_length=500)
+    evolution_instance: str = Field(default="", max_length=120)
+
+
+class ConfiguracaoTemplatesUpdate(BaseModel):
+    template_relatorio_md: Optional[str] = None
+    template_msg_confirmacao_1d: Optional[str] = None
+    template_msg_lembrete_2h: Optional[str] = None
+    template_msg_confirmacao_prevista: Optional[str] = None
+    restaurar_padroes: bool = False
+
+
+class PerfilPsicologoUpdate(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    age: Optional[int] = Field(default=None, gt=0, lt=130)
+    phone: Optional[str] = Field(default=None, min_length=6, max_length=30)
+    country: Optional[str] = Field(default=None, min_length=2, max_length=50)
+    time_zone: Optional[str] = None
 
 
 class RecusarRequest(BaseModel):
