@@ -370,7 +370,7 @@ export function renderLayout(opts: {
       if (!tip || !el) return;
       const msg = el.getAttribute("data-preview-msg");
       if (!msg) return;
-      tip.textContent = "Mensagem padrão que será enviada:\n\n" + msg;
+      tip.textContent = "Mensagem padrão que será enviada:\\n\\n" + msg;
       tip.style.display = "block";
       const rect = el.getBoundingClientRect();
       const tipW = Math.min(340, tip.offsetWidth || 300);
