@@ -41,7 +41,7 @@ export function renderPacienteDashboard(data: any, feedback?: { type: "success" 
           : ""
       }
 
-      <!-- TOPO: Próxima Sessão + Link Google Meet -->
+      <!-- TOPO: Próxima Sessão -->
       <section aria-labelledby="next-session-heading">
         <article class="card bg-base-100 border border-base-300 border-l-4 border-l-primary shadow-sm">
           <div class="card-body">
@@ -66,15 +66,6 @@ export function renderPacienteDashboard(data: any, feedback?: { type: "success" 
                 `
                 }
               </div>
-
-              ${
-                prox?.link_reuniao
-                  ? `<a href="${escapeHtml(prox.link_reuniao)}" target="_blank" rel="noopener noreferrer"
-                        class="btn btn-primary">
-                       Entrar no Google Meet
-                     </a>`
-                  : ""
-              }
             </div>
 
             ${

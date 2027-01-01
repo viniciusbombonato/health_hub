@@ -13,7 +13,7 @@ export function renderHomePage(): string {
           Sua agenda clínica organizada com calma, clareza e privacidade.
         </h1>
         <p class="text-base text-slate-600 leading-relaxed">
-          Pacientes acompanham sua próxima sessão, link do Google Meet e horário fixo no próprio fuso horário.
+          Pacientes acompanham sua próxima sessão e horário fixo no próprio fuso horário.
           Psicólogos gerenciam agenda semanal, pacientes, relatórios protegidos pela LGPD e insights em um único lugar.
         </p>
         <div class="flex justify-center gap-3 pt-2">

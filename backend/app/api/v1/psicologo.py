@@ -18,7 +18,7 @@ from app.core.security import (
 from app.db.store import ConsultaDTO, DataStore, UserDTO, get_store
 from app.models.consulta import Status
 from app.models.solicitacao_horario import StatusSolicitacao
-from app.models.user import UserType
+from app.models.user import RecorrenciaTipo, UserType
 from app.schemas.domain import (
     ConsultaOut,
     ConsultaReagendarRequest,
@@ -140,13 +140,98 @@ def psicologo_home(
         pac = pacientes_map.get(c.paciente_id)
         d["paciente_nome"] = pac.full_name if pac else None
         d["tipo_recorrencia"] = pac.tipo_recorrencia.value if pac and pac.tipo_recorrencia else "avulso"
+        d["is_projetada"] = False
         return d
+
+    inicio_semana_atual = hoje_local - timedelta(days=hoje_local.weekday())
+    agenda_serializada = [_serialize_consulta(c) for c in agenda]
+
+    slots_ocupados_utc = {
+        c.data_hora_inicio
+        for c in agenda
+        if c.status in (Status.CONFIRMADA, Status.PENDENTE_APROVACAO, Status.REALIZADA)
+    }
+    pacientes_com_sessao_semana = {
+        c.paciente_id
+        for c in agenda
+        if c.status in (Status.CONFIRMADA, Status.PENDENTE_APROVACAO, Status.REALIZADA)
+    }
+    slots_cancelados_paciente = {
+        (c.paciente_id, c.data_hora_inicio)
+        for c in agenda
+        if c.status in (Status.CANCELADA, Status.RECUSADA)
+    }
+
+    for pac in pacientes_map.values():
+        if not pac.ativo:
+            continue
+        if pac.tipo_recorrencia not in (RecorrenciaTipo.SEMANAL, RecorrenciaTipo.QUINZENAL):
+            continue
+        if pac.dia_semana_fixo is None or not pac.horario_fixo:
+            continue
+        if pac.id in pacientes_com_sessao_semana:
+            continue
+
+        data_alvo = inicio_semana_date + timedelta(days=pac.dia_semana_fixo)
+        if data_alvo < hoje_local:
+            continue
+
+        if pac.tipo_recorrencia == RecorrenciaTipo.QUINZENAL:
+            consultas_pac = [
+                c
+                for c in todas_consultas
+                if c.paciente_id == pac.id
+                and c.status in (Status.CONFIRMADA, Status.REALIZADA)
+            ]
+            if consultas_pac:
+                ancora_local = max(c.data_hora_inicio for c in consultas_pac).astimezone(fuso).date()
+                ancora_semana = ancora_local - timedelta(days=ancora_local.weekday())
+            else:
+                ancora_semana = inicio_semana_atual
+            diff_semanas = (inicio_semana_date - ancora_semana).days // 7
+            if diff_semanas % 2 != 0:
+                continue
+
+        try:
+            parts = pac.horario_fixo.split(":")
+            hora_int = int(parts[0])
+            min_int = int(parts[1]) if len(parts) > 1 else 0
+        except (ValueError, IndexError):
+            continue
+
+        inicio_local = datetime.combine(data_alvo, time(hora_int, min_int), tzinfo=fuso)
+        inicio_utc = inicio_local.astimezone(timezone.utc)
+        fim_utc = inicio_utc + timedelta(minutes=50)
+
+        if inicio_utc in slots_ocupados_utc or (pac.id, inicio_utc) in slots_cancelados_paciente:
+            continue
+
+        slots_ocupados_utc.add(inicio_utc)
+        agenda_serializada.append(
+            {
+                "id": None,
+                "paciente_id": pac.id,
+                "psicologa_id": current_user.id,
+                "data_hora_inicio": inicio_utc.isoformat(),
+                "data_hora_fim": fim_utc.isoformat(),
+                "status": Status.CONFIRMADA.value,
+                "link_reuniao": None,
+                "google_event_id": None,
+                "lembrete_enviado": False,
+                "justificativa_recusa": None,
+                "reagendamento_de_id": None,
+                "paciente_nome": pac.full_name,
+                "psicologa_nome": current_user.full_name,
+                "tipo_recorrencia": pac.tipo_recorrencia.value,
+                "is_projetada": True,
+            }
+        )
 
     return {
         "week_start": inicio_semana_date.isoformat(),
         "time_zone": current_user.time_zone,
         "proxima_consulta": _serialize_consulta(proxima) if proxima else None,
-        "agenda_semana": [_serialize_consulta(c) for c in agenda],
+        "agenda_semana": agenda_serializada,
         "solicitacoes_horario_pendentes": [
             {
                 "id": s.id,

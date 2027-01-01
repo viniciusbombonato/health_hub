@@ -17,7 +17,7 @@ export function renderLayout(opts: {
       (item) => `
       <li>
         <a href="${escapeHtml(item.href)}"
-           ${item.active ? 'aria-current="page" class="active font-semibold text-primary"' : 'class="text-slate-600 hover:text-primary"'}>
+           ${item.active ? 'aria-current="page" class="hh-nav-active font-semibold"' : 'class="text-slate-600 hover:text-primary"'}>
           ${escapeHtml(item.label)}
         </a>
       </li>`
@@ -82,6 +82,32 @@ export function renderLayout(opts: {
       border: 1px solid #ca815e !important;
       color: #75310f !important;
     }
+    .hh-cal-projetada {
+      background-color: #f0fdf4 !important;
+      border: 1.5px dashed #16a34a !important;
+      color: #14532d !important;
+    }
+    .hh-nav-active {
+      background-color: #16a34a !important;
+      border: 1px solid #15803d !important;
+      color: #ffffff !important;
+      border-radius: 0.5rem !important;
+    }
+    .hh-nav-active:hover {
+      background-color: #15803d !important;
+      border-color: #166534 !important;
+      color: #ffffff !important;
+    }
+    .hh-markdown h1 { font-size: 1.5rem; font-weight: 700; margin: 1rem 0 0.5rem; color: #0f172a; }
+    .hh-markdown h2 { font-size: 1.2rem; font-weight: 600; margin: 1rem 0 0.4rem; color: #0f766e; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.2rem; }
+    .hh-markdown h3 { font-size: 1.05rem; font-weight: 600; margin: 0.75rem 0 0.3rem; color: #1e293b; }
+    .hh-markdown p { margin: 0.5rem 0; line-height: 1.65; color: #334155; }
+    .hh-markdown ul { list-style-type: disc; padding-left: 1.5rem; margin: 0.5rem 0; color: #334155; }
+    .hh-markdown ol { list-style-type: decimal; padding-left: 1.5rem; margin: 0.5rem 0; color: #334155; }
+    .hh-markdown li { margin: 0.2rem 0; }
+    .hh-markdown blockquote { border-left: 4px solid #0f766e; padding: 0.4rem 0.9rem; margin: 0.6rem 0; background-color: #f0fdfa; color: #134e4a; border-radius: 0 0.375rem 0.375rem 0; }
+    .hh-markdown code { background-color: #f1f5f9; padding: 0.1rem 0.35rem; border-radius: 0.25rem; font-family: monospace; font-size: 0.875em; }
+    .hh-markdown hr { border: 0; border-top: 1px solid #e2e8f0; margin: 1rem 0; }
   </style>
   <script src="https://unpkg.com/htmx.org@4.0.2/dist/htmx.min.js"></script>
   <script src="https://unpkg.com/htmx.org@4.0.2/dist/ext/hx-live.min.js"></script>

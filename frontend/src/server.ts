@@ -6,11 +6,13 @@ import {
   renderConsultaModalPartial,
   renderEditarPacienteModal,
   renderNovoPacientePage,
+  renderNovoRelatorioPage,
   renderPacientesTableRows,
   renderPsicologoHome,
   renderPsicologoInsights,
   renderPsicologoPacientes,
   renderRelatoriosModal,
+  renderVisualizarRelatorioPage,
 } from "./views/pages/psicologo";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -186,6 +188,53 @@ Bun.serve({
         return htmlResponse(renderPsicologoPacientes(user, pacs.data));
       }
 
+      const novoRelMatch = path.match(/^\/painel-psicologo\/pacientes\/(\d+)\/relatorios\/novo$/);
+      if (novoRelMatch && method === "GET") {
+        const pacId = novoRelMatch[1];
+        const rels = await apiRequest(`/psicologo/pacientes/${pacId}/relatorios`, { token });
+        if (!rels.ok || !rels.data?.paciente) {
+          return htmlResponse("Paciente não encontrado.", rels.status || 404);
+        }
+        return htmlResponse(renderNovoRelatorioPage(user, rels.data.paciente));
+      }
+
+      if (novoRelMatch && method === "POST") {
+        const pacId = novoRelMatch[1];
+        const form = await req.formData();
+        const titulo = String(form.get("titulo") ?? "").trim();
+        const conteudo = String(form.get("conteudo") ?? "");
+        const res = await apiRequest(`/psicologo/pacientes/${pacId}/relatorios`, {
+          method: "POST",
+          token,
+          body: { titulo, conteudo },
+        });
+        if (!res.ok) {
+          const rels = await apiRequest(`/psicologo/pacientes/${pacId}/relatorios`, { token });
+          if (!rels.ok || !rels.data?.paciente) {
+            return htmlResponse("Paciente não encontrado.", 404);
+          }
+          return htmlResponse(
+            renderNovoRelatorioPage(user, rels.data.paciente, res.errorMessage ?? "Erro ao salvar relatório."),
+            res.status
+          );
+        }
+        return redirect(`/painel-psicologo/pacientes/${pacId}/relatorios/${res.data.id}`);
+      }
+
+      const verRelMatch = path.match(/^\/painel-psicologo\/pacientes\/(\d+)\/relatorios\/(\d+)$/);
+      if (verRelMatch && method === "GET") {
+        const [, pacId, relId] = verRelMatch;
+        const rels = await apiRequest(`/psicologo/pacientes/${pacId}/relatorios`, { token });
+        if (!rels.ok || !rels.data?.paciente) {
+          return htmlResponse("Paciente não encontrado.", rels.status || 404);
+        }
+        const rel = (rels.data.relatorios ?? []).find((x: any) => String(x.id) === relId);
+        if (!rel) {
+          return htmlResponse("Relatório não encontrado.", 404);
+        }
+        return htmlResponse(renderVisualizarRelatorioPage(user, rels.data.paciente, rel));
+      }
+
       if (path === "/painel-psicologo/novo-paciente" && method === "GET") {
         const msg = url.searchParams.get("msg") ?? undefined;
         const err = url.searchParams.get("err") ?? undefined;
@@ -262,7 +311,7 @@ Bun.serve({
       if (partialRel && method === "GET") {
         const rels = await apiRequest(`/psicologo/pacientes/${partialRel[1]}/relatorios`, { token });
         if (!rels.ok) return htmlResponse(`<p class="text-error">${rels.errorMessage}</p>`, rels.status);
-        return htmlResponse(renderRelatoriosModal(rels.data));
+        return htmlResponse(renderRelatoriosModal(rels.data, user.time_zone));
       }
       if (partialRel && method === "POST") {
         const form = await req.formData();
@@ -275,7 +324,7 @@ Bun.serve({
           },
         });
         const rels = await apiRequest(`/psicologo/pacientes/${partialRel[1]}/relatorios`, { token });
-        return htmlResponse(renderRelatoriosModal(rels.data));
+        return htmlResponse(renderRelatoriosModal(rels.data, user.time_zone));
       }
 
       const partialDelRel = path.match(/^\/partials\/psicologo\/pacientes\/(\d+)\/relatorios\/(\d+)\/excluir$/);
@@ -289,24 +338,27 @@ Bun.serve({
           });
         }
         const rels = await apiRequest(`/psicologo/pacientes/${partialDelRel[1]}/relatorios`, { token });
-        return htmlResponse(renderRelatoriosModal(rels.data));
+        return htmlResponse(renderRelatoriosModal(rels.data, user.time_zone));
       }
 
       // Ações POST do Psicólogo
       const postEditPac = path.match(/^\/psicologo\/pacientes\/(\d+)\/editar$/);
       if (postEditPac && method === "POST") {
         const form = await req.formData();
+        const patchBody: Record<string, any> = {
+          phone: String(form.get("phone") ?? ""),
+          tipo_recorrencia: String(form.get("tipo_recorrencia") ?? "semanal"),
+          dia_semana_fixo: Number(form.get("dia_semana_fixo") ?? 0),
+          horario_fixo: String(form.get("horario_fixo") ?? "09:00"),
+          ativo: form.get("ativo") === "true",
+        };
+        if (form.has("link_meet_padrao")) {
+          patchBody.link_meet_padrao = String(form.get("link_meet_padrao") ?? "") || null;
+        }
         await apiRequest(`/psicologo/pacientes/${postEditPac[1]}`, {
           method: "PATCH",
           token,
-          body: {
-            phone: String(form.get("phone") ?? ""),
-            tipo_recorrencia: String(form.get("tipo_recorrencia") ?? "semanal"),
-            dia_semana_fixo: Number(form.get("dia_semana_fixo") ?? 0),
-            horario_fixo: String(form.get("horario_fixo") ?? "09:00"),
-            link_meet_padrao: String(form.get("link_meet_padrao") ?? "") || null,
-            ativo: form.get("ativo") === "true",
-          },
+          body: patchBody,
         });
         return redirect("/painel-psicologo/pacientes");
       }
