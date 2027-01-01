@@ -47,13 +47,34 @@ Bun.serve({
     const method = req.method;
     const token = getCookie(req, SESSION_COOKIE);
 
-    // Assets estáticos compilados (Tailwind + DaisyUI)
+    // Assets estáticos (Tailwind + DaisyUI + Design System + Motion)
     if (path === "/public/app.css") {
       const file = Bun.file("./src/public/app.css");
       if (await file.exists()) {
         return new Response(file, { headers: { "Content-Type": "text/css; charset=utf-8" } });
       }
       return new Response("CSS não compilado", { status: 404 });
+    }
+    if (path === "/public/design-system.css") {
+      const file = Bun.file("./src/public/design-system.css");
+      if (await file.exists()) {
+        return new Response(file, { headers: { "Content-Type": "text/css; charset=utf-8" } });
+      }
+      return new Response("Design System CSS não encontrado", { status: 404 });
+    }
+    if (path === "/public/motion.js") {
+      const file = Bun.file("./src/public/motion.js");
+      if (await file.exists()) {
+        return new Response(file, { headers: { "Content-Type": "application/javascript; charset=utf-8" } });
+      }
+      return new Response("motion.js não encontrado", { status: 404 });
+    }
+    if (path === "/public/landing.js") {
+      const file = Bun.file("./src/public/landing.js");
+      if (await file.exists()) {
+        return new Response(file, { headers: { "Content-Type": "application/javascript; charset=utf-8" } });
+      }
+      return new Response("landing.js não encontrado", { status: 404 });
     }
 
     // Home e Login

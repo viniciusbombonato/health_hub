@@ -1,27 +1,9 @@
 import { escapeHtml } from "../../lib/session";
 import { renderLayout } from "../layouts/base";
+import { renderLandingPage } from "./landing";
 
 export function renderHomePage(): string {
-  return renderLayout({
-    title: "Início",
-    content: `
-      <section class="py-12 md:py-20 text-center max-w-3xl mx-auto space-y-6">
-        <span class="badge badge-outline text-primary border-primary/40 px-3 py-3">
-          Atendimento Psicológico Online &amp; Internacional
-        </span>
-        <h1 class="text-3xl md:text-4xl font-semibold tracking-tight text-slate-900">
-          Sua agenda clínica organizada com calma, clareza e privacidade.
-        </h1>
-        <p class="text-base text-slate-600 leading-relaxed">
-          Pacientes acompanham sua próxima sessão e horário fixo no próprio fuso horário.
-          Psicólogos gerenciam agenda semanal, pacientes, relatórios protegidos pela LGPD e insights em um único lugar.
-        </p>
-        <div class="flex justify-center gap-3 pt-2">
-          <a href="/login" class="btn btn-primary px-6">Acessar Painel</a>
-        </div>
-      </section>
-    `,
-  });
+  return renderLandingPage();
 }
 
 export function renderLoginPage(errorMsg?: string): string {
@@ -29,7 +11,7 @@ export function renderLoginPage(errorMsg?: string): string {
     title: "Entrar",
     content: `
       <section class="max-w-md mx-auto py-10">
-        <article class="card bg-base-100 border border-base-300 shadow-sm">
+        <article class="card hh-clay-card hh-specular">
           <div class="card-body space-y-4">
             <header>
               <h1 class="text-xl font-semibold text-slate-900">Entrar no Health Hub</h1>
@@ -144,7 +126,7 @@ export function renderConfirmarConsultaPublicPage(opts: {
     title: "Confirmar Presença",
     content: `
       <section class="max-w-md mx-auto py-10">
-        <article class="card bg-base-100 border border-base-300 shadow-sm">
+        <article class="card hh-clay-card hh-specular">
           <div class="card-body space-y-4">
             <header>
               <span class="badge badge-outline badge-xs text-primary">Confirmação Rápida</span>

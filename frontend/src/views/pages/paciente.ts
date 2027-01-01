@@ -43,7 +43,7 @@ export function renderPacienteDashboard(data: any, feedback?: { type: "success" 
 
       <!-- TOPO: Próxima Sessão -->
       <section aria-labelledby="next-session-heading">
-        <article class="card bg-base-100 border border-base-300 border-l-4 border-l-primary shadow-sm">
+        <article class="card hh-clay-card hh-specular border-l-4 border-l-primary">
           <div class="card-body">
             <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div class="space-y-1">
@@ -90,15 +90,15 @@ export function renderPacienteDashboard(data: any, feedback?: { type: "success" 
 
       <!-- Status Resumido -->
       <section aria-label="Resumo do tratamento" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div class="stat bg-base-100 border border-base-300 rounded-box">
+        <div class="stat hh-clay-stat hh-specular">
           <div class="stat-title text-xs">Sessões Realizadas</div>
           <div class="stat-value text-2xl text-slate-800 tabular-nums">${resumo.consultas_realizadas}</div>
         </div>
-        <div class="stat bg-base-100 border border-base-300 rounded-box">
+        <div class="stat hh-clay-stat hh-specular">
           <div class="stat-title text-xs">Sessões Agendadas</div>
           <div class="stat-value text-2xl text-primary tabular-nums">${resumo.consultas_futuras}</div>
         </div>
-        <div class="stat bg-base-100 border border-base-300 rounded-box">
+        <div class="stat hh-clay-stat hh-specular">
           <div class="stat-title text-xs">Plano de Atendimento</div>
           <div class="stat-value text-xl capitalize text-slate-800">${escapeHtml(pac.tipo_recorrencia ?? "avulso")}</div>
         </div>
@@ -106,7 +106,7 @@ export function renderPacienteDashboard(data: any, feedback?: { type: "success" 
 
       <!-- Horário Fixo -->
       <section aria-labelledby="fixed-schedule-heading">
-        <article class="card bg-base-100 border border-base-300 shadow-sm">
+        <article class="card hh-clay-card hh-specular">
           <div class="card-body">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
@@ -137,7 +137,7 @@ export function renderPacienteDashboard(data: any, feedback?: { type: "success" 
       prox
         ? `
       <dialog id="dlg-reagendar-sessao" class="modal">
-        <div class="modal-box bg-base-100">
+        <div class="modal-box hh-glass-modal">
           <h3 class="font-semibold text-lg">Solicitar Reagendamento de Sessão</h3>
           <p class="text-xs text-slate-500 mt-1">
             Reagendamentos exigem 24h de antecedência e aprovação do psicólogo responsável.
@@ -160,7 +160,7 @@ export function renderPacienteDashboard(data: any, feedback?: { type: "success" 
     }
 
     <dialog id="dlg-horario-fixo" class="modal">
-      <div class="modal-box bg-base-100">
+      <div class="modal-box hh-glass-modal">
         <h3 class="font-semibold text-lg">Solicitar Alteração de Horário Fixo</h3>
         <p class="text-xs text-slate-500 mt-1">
           A alteração do seu horário fixo semanal/quinzenal será analisada pelo psicólogo responsável.

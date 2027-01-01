@@ -270,7 +270,7 @@ export function renderPsicologoHome(
       }
 
       <!-- Barra de Integrações (Evolution API) -->
-      <section aria-label="Integrações" class="flex flex-wrap items-center justify-between gap-3 bg-base-100 border border-base-300 rounded-lg px-4 py-2.5 text-xs">
+      <section aria-label="Integrações" class="hh-glass-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs" style="border-radius: 1rem;">
         <div class="flex flex-wrap items-center gap-4">
           <div class="flex items-center gap-1.5">
             <span class="font-medium text-slate-600">WhatsApp (Evolution API):</span>
@@ -287,7 +287,7 @@ export function renderPsicologoHome(
 
       <!-- TOPO: data e hora da próxima reunião -->
       <section aria-label="Próxima reunião">
-        <article class="card bg-base-100 border border-base-300 border-l-4 border-l-primary shadow-sm">
+        <article class="card hh-clay-card hh-specular border-l-4 border-l-primary">
           <div class="card-body py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             ${
               prox && proxFmt
@@ -339,7 +339,7 @@ export function renderPsicologoHome(
       }
 
       <!-- Calendário Semanal -->
-      <section aria-labelledby="weekly-cal-heading" class="card bg-base-100 border border-base-300 shadow-sm">
+      <section aria-labelledby="weekly-cal-heading" class="card hh-clean-surface">
         <div class="card-body p-4 sm:p-6">
           <header class="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
@@ -701,8 +701,8 @@ export function renderPsicologoInsights(user: any, insights: any): string {
 
       <!-- Banner Gamificado: Nível & XP -->
       <section aria-label="Nível clínico"
-               style="background: linear-gradient(135deg, #0f766e 0%, #0d9488 50%, #16a34a 100%); border-radius: 1rem;"
-               class="p-5 text-white shadow-md">
+               style="background: linear-gradient(135deg, #0f766e 0%, #0d9488 50%, #16a34a 100%); border-radius: 1.35rem; box-shadow: 0 14px 32px -12px rgba(15, 118, 110, 0.35), inset 0 1px 0 rgba(255,255,255,0.28);"
+               class="hh-specular p-5 text-white">
         <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div class="flex items-center gap-4">
             <div style="width: 3.5rem; height: 3.5rem; border-radius: 0.875rem; background-color: rgba(255,255,255,0.2); border: 1px solid rgba(255,255,255,0.35);"
@@ -730,7 +730,7 @@ export function renderPsicologoInsights(user: any, insights: any): string {
 
       <!-- Cards Coloridos com Metas -->
       <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Indicadores e metas">
-        <div style="border: 1px solid #99f6e4; border-top: 4px solid #0d9488;" class="card bg-base-100 shadow-xs">
+        <div style="border-top: 4px solid #0d9488;" class="card hh-clay-card hh-specular">
           <div class="card-body p-4 space-y-2">
             <div class="flex justify-between items-center">
               <span class="text-xs font-medium text-slate-500">Meta Semanal</span>
@@ -745,7 +745,7 @@ export function renderPsicologoInsights(user: any, insights: any): string {
           </div>
         </div>
 
-        <div style="border: 1px solid #bae6fd; border-top: 4px solid #0284c7;" class="card bg-base-100 shadow-xs">
+        <div style="border-top: 4px solid #0284c7;" class="card hh-clay-card hh-specular">
           <div class="card-body p-4 space-y-2">
             <div class="flex justify-between items-center">
               <span class="text-xs font-medium text-slate-500">Meta Mensal de Sessões</span>
@@ -760,7 +760,7 @@ export function renderPsicologoInsights(user: any, insights: any): string {
           </div>
         </div>
 
-        <div style="border: 1px solid #fde68a; border-top: 4px solid #f59e0b;" class="card bg-base-100 shadow-xs">
+        <div style="border-top: 4px solid #f59e0b;" class="card hh-clay-card hh-specular">
           <div class="card-body p-4 space-y-1">
             <span class="text-xs font-medium text-slate-500">Pacientes Ativos &amp; Países</span>
             <div style="color: #d97706;" class="text-2xl font-bold tabular-nums">
@@ -772,7 +772,7 @@ export function renderPsicologoInsights(user: any, insights: any): string {
           </div>
         </div>
 
-        <div style="border: 1px solid #e9d5ff; border-top: 4px solid #9333ea;" class="card bg-base-100 shadow-xs">
+        <div style="border-top: 4px solid #9333ea;" class="card hh-clay-card hh-specular">
           <div class="card-body p-4 space-y-1">
             <span class="text-xs font-medium text-slate-500">Taxa de Comparecimento</span>
             <div style="color: #7e22ce;" class="text-2xl font-bold tabular-nums">${insights.taxa_comparecimento}%</div>
@@ -786,7 +786,7 @@ export function renderPsicologoInsights(user: any, insights: any): string {
       <!-- Infográfico Visual -->
       <section aria-label="Infográfico clínico" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <!-- Rosca de Status -->
-        <article class="card bg-base-100 border border-base-300 shadow-sm">
+        <article class="card hh-clay-card hh-specular">
           <div class="card-body p-5">
             <h2 class="text-base font-semibold text-slate-900">Distribuição de Sessões</h2>
             <div class="flex items-center gap-5 mt-3">
@@ -815,7 +815,7 @@ export function renderPsicologoInsights(user: any, insights: any): string {
         </article>
 
         <!-- Ocupação por Dia da Semana -->
-        <article class="card bg-base-100 border border-base-300 shadow-sm">
+        <article class="card hh-clay-card hh-specular">
           <div class="card-body p-5">
             <h2 class="text-base font-semibold text-slate-900">Ocupação por Dia da Semana</h2>
             <div class="flex items-end justify-between gap-2 mt-4">
@@ -825,7 +825,7 @@ export function renderPsicologoInsights(user: any, insights: any): string {
         </article>
 
         <!-- Planos & Recorrência -->
-        <article class="card bg-base-100 border border-base-300 shadow-sm">
+        <article class="card hh-clay-card hh-specular">
           <div class="card-body p-5 space-y-4">
             <h2 class="text-base font-semibold text-slate-900">Perfil de Recorrência</h2>
             <div style="height: 1.25rem; background-color: #f1f5f9; border-radius: 9999px;" class="w-full overflow-hidden flex">
@@ -852,7 +852,7 @@ export function renderPsicologoInsights(user: any, insights: any): string {
       </section>
 
       <!-- Mural de Conquistas -->
-      <section aria-labelledby="conquistas-heading" class="card bg-base-100 border border-base-300 shadow-sm">
+      <section aria-labelledby="conquistas-heading" class="card hh-clay-card">
         <div class="card-body p-5 space-y-4">
           <div class="flex items-center justify-between">
             <h2 id="conquistas-heading" class="text-base font-semibold text-slate-900">Conquistas &amp; Marcos Clínicos</h2>
@@ -958,7 +958,7 @@ export function renderPsicologoPacientes(user: any, pacientes: any[]): string {
         </div>
       </header>
 
-      <article class="card bg-base-100 border border-base-300 shadow-sm overflow-x-auto">
+      <article class="card hh-clean-surface overflow-x-auto">
         <table class="table table-zebra">
           <thead>
             <tr>

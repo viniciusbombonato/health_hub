@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = ""
     MEET_FALLBACK_URL: str = "https://meet.google.com/lookup/health-hub-sessao"
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
-    FRONTEND_URL: str = "http://localhost:3000"
+    FRONTEND_URL: str = "https://health-hub-1-7oxn.onrender.com"
 
     model_config = SettingsConfigDict(
         env_file=".env",

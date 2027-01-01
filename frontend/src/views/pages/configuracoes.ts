@@ -25,7 +25,7 @@ function renderSettingsShell(opts: {
   const content = `
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.5rem; align-items: start;">
       <div style="display: flex; flex-direction: column; gap: 1rem; grid-column: span 1;">
-        <aside class="card bg-base-100 border border-base-300 shadow-sm" aria-label="Menu lateral de configurações">
+        <aside class="card hh-glass-card" aria-label="Menu lateral de configurações">
           <div class="card-body p-3 space-y-1">
             <h2 style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; color: #64748b; padding: 0.4rem 0.75rem;">
               Configurações
@@ -90,7 +90,7 @@ export function renderConfigWhatsappPage(
       </div>
     </header>
 
-    <article class="card bg-base-100 border border-base-300 shadow-sm">
+    <article class="card hh-clean-surface">
       <div class="card-body space-y-4">
         <form method="post" action="/painel-psicologo/configuracoes/whatsapp" class="space-y-4">
           <div class="form-control">
@@ -161,7 +161,7 @@ export function renderConfigTemplatesPage(
       <p class="text-sm text-slate-500">Personalize o modelo padrão em Markdown e as mensagens curtas do WhatsApp.</p>
     </header>
 
-    <article class="card bg-base-100 border border-base-300 shadow-sm">
+    <article class="card hh-clean-surface">
       <div class="card-body space-y-5">
         <form method="post" action="/painel-psicologo/configuracoes/templates" class="space-y-5">
           <div class="form-control">
@@ -238,7 +238,7 @@ export function renderConfigPerfilPage(
       <p class="text-sm text-slate-500">Atualize seus dados profissionais, fuso horário e senha de acesso.</p>
     </header>
 
-    <article class="card bg-base-100 border border-base-300 shadow-sm">
+    <article class="card hh-clean-surface">
       <div class="card-body space-y-4">
         <h2 class="text-base font-semibold text-slate-900">Dados do Perfil</h2>
         <form method="post" action="/painel-psicologo/configuracoes/perfil" class="space-y-4">
@@ -271,7 +271,7 @@ export function renderConfigPerfilPage(
       </div>
     </article>
 
-    <article class="card bg-base-100 border border-base-300 shadow-sm">
+    <article class="card hh-clean-surface">
       <div class="card-body space-y-4">
         <h2 class="text-base font-semibold text-slate-900">Alterar Senha</h2>
         <form method="post" action="/painel-psicologo/configuracoes/perfil/senha" class="space-y-3">
